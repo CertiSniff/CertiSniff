@@ -12,7 +12,7 @@ Final project for NYU CS6513 Big Data, Fall 2026.
 CT log (Let's Encrypt Sycamore 2027h1)
    -> ingest/backfill.py + ingest/stream.py   download tiles            [done]
    -> GCS bucket raw/                          gzip-compressed tiles     [done]
-   -> parser (Spark on Dataproc)               tiles -> rows             [to do]
+   -> parser (Spark on Dataproc)               tiles -> rows             [Python done, Spark next]
    -> GCS bucket parsed/                       Parquet, one folder per date
    -> detection (Spark)                        flag lookalike domains
    -> GCS bucket results/                      flagged domains, aggregates
@@ -28,11 +28,14 @@ ingest/
   ct_log.py        shared helpers: tile paths, downloads with retries, binary search, saving
   backfill.py      download the past N days of the log (resumable)
   stream.py        follow the log live, downloading new tiles every few minutes
+processing/
+  parser.py        turns tiles into certificate rows (parse_tile() is reused by Spark)
 deploy/
   install.sh       installs backfill and stream as systemd services on the VM
   *.service        the two service definitions
 tests/
   fake_ct_log.py   local fake CT log, for testing without the internet
+  test_parser.py   unit tests for the parser
 requirements.txt
 ```
 
@@ -99,6 +102,34 @@ Tiles are stored under the same path they have on the log server, so each folder
 ### How backfill finds the tile from N days ago
 
 Tile names don't contain dates, but every entry starts with an 8-byte timestamp, and timestamps increase with the tile number. So the tiles are sorted by time, and `backfill.py` binary-searches them: look at the middle tile's first timestamp, keep the half that contains the target time, and repeat. It takes about 20 tile downloads to find the exact tile among millions. On the real log, the tile it found starts 1 second before the target time.
+
+## Parsing tiles
+
+`processing/parser.py` turns tiles into one row per log entry:
+
+| Column | Example | Notes |
+|---|---|---|
+| `log_time` | `2026-11-18 08:02:30` | when the log added the entry (UTC) |
+| `entry_type` | `precert` | `cert` (final certificate) or `precert` (precertificate) |
+| `serial` | `4a3f...` | serial number, hex |
+| `issuer` | `CN=R11,O=Let's Encrypt,C=US` | the CA that issued it |
+| `not_before`, `not_after` | `2026-11-18 07:02:30` | validity period (UTC) |
+| `domains` | `example.com www.example.com` | from the SAN extension (or the Common Name), lowercased |
+
+Most certificates appear twice, as a precertificate and as the final certificate, with the same `serial` + `issuer`. The parser keeps both; the Spark job removes duplicates. Entries whose certificate can't be read are skipped and counted.
+
+```bash
+python processing/parser.py --input data/raw --output data/parsed.csv                 # local tiles
+python processing/parser.py --input gs://<bucket>/raw/ --limit 50 --output sample.csv  # first 50 tiles in the bucket
+```
+
+It prints a summary: rows, unreadable entries, unique certificates, domains per row, and **parsing speed** (entries per second on one CPU core), which is used to size the Spark cluster.
+
+Tests:
+
+```bash
+python -m unittest tests/test_parser.py -v
+```
 
 ## Running on GCP
 
