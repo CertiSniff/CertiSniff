@@ -12,8 +12,8 @@ Final project for NYU CS6513 Big Data, Fall 2026.
 CT log (Let's Encrypt Sycamore 2027h1)
    -> ingest/backfill.py + ingest/stream.py   download tiles            [done]
    -> GCS bucket raw/                          gzip-compressed tiles     [done]
-   -> parser (Spark on Dataproc)               tiles -> rows             [Python done, Spark next]
-   -> GCS bucket parsed/                       Parquet, one folder per date
+   -> processing/spark_parse.py (Dataproc)     tiles -> certificates     [done, tested locally]
+   -> GCS bucket parsed/                       Parquet, one row per certificate, one folder per day
    -> detection (Spark)                        flag lookalike domains
    -> GCS bucket results/                      flagged domains, aggregates
    -> charts / dashboard
@@ -28,15 +28,19 @@ ingest/
   ct_log.py        shared helpers: tile paths, downloads with retries, binary search, saving
   backfill.py      download the past N days of the log (resumable)
   stream.py        follow the log live, downloading new tiles every few minutes
+  find_tile.py     print the tile number logged at a given time (for choosing Spark input)
 processing/
   parser.py        turns tiles into certificate rows (parse_tile() is reused by Spark)
+  spark_parse.py   Spark job: tiles -> Parquet, one row per certificate, split by day
 deploy/
   install.sh       installs backfill and stream as systemd services on the VM
   *.service        the two service definitions
 tests/
   fake_ct_log.py   local fake CT log, for testing without the internet
   test_parser.py   unit tests for the parser
+  test_spark_parse.py  Spark job tests with known answers (needs pyspark + Java)
 requirements.txt
+requirements-dev.txt   adds pyspark, for running Spark locally
 ```
 
 ## Setup
@@ -130,6 +134,59 @@ Tests:
 ```bash
 python -m unittest tests/test_parser.py -v
 ```
+
+## Spark job: tiles to Parquet
+
+`processing/spark_parse.py` runs the parser on many tiles in parallel and writes one row per certificate:
+
+1. Reads the gzipped tiles for a tile range from `raw/`.
+2. Parses each tile with `parse_tile()` (a Python UDF) and turns each tile's 256 entries into rows.
+3. Keeps only rows logged in the date window `[start-date, end-date)`, UTC.
+4. Removes duplicates: a certificate usually appears twice (precertificate and final certificate, same `serial` + `issuer`). It keeps the **earliest** row, the first time the certificate was seen.
+5. Writes Parquet to `parsed/date=YYYY-MM-DD/`. Re-running a window replaces only those days.
+
+Tile names have no dates, so first find the tiles at the start and end of the window (run on the VM or anywhere with internet):
+
+```bash
+python ingest/find_tile.py 2026-11-14T00:00:00    # start tile
+python ingest/find_tile.py 2026-12-01T00:00:00    # end tile (start of the day after the window)
+```
+
+### Running locally
+
+```bash
+pip install -r requirements-dev.txt     # needs Java 17+
+python -m unittest tests/test_spark_parse.py -v
+spark-submit --py-files processing/parser.py processing/spark_parse.py \
+    --input data/raw --output data/parsed \
+    --start-date <day> --end-date <day after> --start-tile <tile> --end-tile <tile>
+```
+
+### Running on Dataproc
+
+**This costs money while the cluster exists** (about $0.30 per hour for the cluster below). Run these in Cloud Shell from a clone of the repo.
+
+```bash
+gcloud services enable dataproc.googleapis.com
+
+# Cluster: 1 master + 2 workers, 2 vCPUs each (6 vCPUs, fits the free-trial CPU limit).
+# --delete-max-idle deletes the cluster after 30 idle minutes, in case you forget.
+gcloud dataproc clusters create certisniff-spark --region=us-east1 \
+    --image-version=2.2-debian12 \
+    --master-machine-type=e2-standard-2 --master-boot-disk-type=pd-standard --master-boot-disk-size=100GB \
+    --num-workers=2 --worker-machine-type=e2-standard-2 --worker-boot-disk-type=pd-standard --worker-boot-disk-size=100GB \
+    --properties="dataproc:pip.packages=cryptography==50.0.2" \
+    --delete-max-idle=30m
+
+gcloud dataproc jobs submit pyspark processing/spark_parse.py \
+    --cluster=certisniff-spark --region=us-east1 --py-files=processing/parser.py -- \
+    --input gs://<bucket>/raw --output gs://<bucket>/parsed \
+    --start-date 2026-11-14 --end-date 2026-11-15 --start-tile <tile> --end-tile <tile>
+
+gcloud dataproc clusters delete certisniff-spark --region=us-east1   # when done
+```
+
+The job prints a summary: tiles read, broken tiles, log entries, unreadable entries, and unique certificates per day.
 
 ## Running on GCP
 

@@ -1,0 +1,5 @@
+# Extra packages for running the Spark job and its tests on your own computer.
+# Not needed on the download VM. Install with:  pip install -r requirements-dev.txt
+# Spark also needs Java 17 or newer installed.
+-r requirements.txt
+pyspark==3.5.*                 # same Spark version as Dataproc image 2.2 (Spark 3.5.3)
