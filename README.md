@@ -12,7 +12,7 @@ Final project for NYU CS6513 Big Data, Fall 2026.
 CT log (Let's Encrypt Sycamore 2027h1)
    -> ingest/backfill.py + ingest/stream.py   download tiles            [done]
    -> GCS bucket raw/                          gzip-compressed tiles     [done]
-   -> processing/spark_parse.py (Dataproc)     tiles -> certificates     [done, tested locally]
+   -> processing/spark_parse.py (Dataproc)     tiles -> certificates     [done: Nov 14-30 parsed]
    -> GCS bucket parsed/                       Parquet, one row per certificate, one folder per day
    -> detection (Spark)                        flag lookalike domains
    -> GCS bucket results/                      flagged domains, aggregates
@@ -39,6 +39,8 @@ tests/
   fake_ct_log.py   local fake CT log, for testing without the internet
   test_parser.py   unit tests for the parser
   test_spark_parse.py  Spark job tests with known answers (needs pyspark + Java)
+docs/
+  parsing_runs.md  results of the Spark runs for Nov 14-30 (counts, times, per-day totals)
 requirements.txt
 requirements-dev.txt   adds pyspark, for running Spark locally
 ```
