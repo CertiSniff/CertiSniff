@@ -164,22 +164,30 @@ spark-submit --py-files processing/parser.py processing/spark_parse.py \
 
 ### Running on Dataproc
 
-**This costs money while the cluster exists** (about $0.30 per hour for the cluster below). Run these in Cloud Shell from a clone of the repo.
+**This costs money while the cluster exists** (about $0.65 per hour for the cluster below). Run these in Cloud Shell from a clone of the repo.
 
 ```bash
 gcloud services enable dataproc.googleapis.com
 
-# Cluster: 1 master + 2 workers, 2 vCPUs each (6 vCPUs, fits the free-trial CPU limit).
-# --delete-max-idle deletes the cluster after 30 idle minutes, in case you forget.
+# Cluster: 1 master + 6 workers, 2 vCPUs each (14 vCPUs; the free trial allows 16 in total,
+# and the download VM uses 1).
+# - Worker disks are pd-balanced: Spark writes temporary shuffle data to them, and a small
+#   pd-standard disk is very slow (about 12 MiB/s for 100 GB). pd-balanced counts against
+#   the "Persistent Disk SSD (GB)" quota (300 GB on our free trial): 6 x 45 GB = 270 GB.
+#   The master's pd-standard disk does not count against that quota.
+# - --public-ip-address lets the nodes download cryptography from PyPI.
+# - --enable-component-gateway gives access to the Spark UI from the console.
+# - --delete-max-idle deletes the cluster after 30 idle minutes, in case you forget.
 gcloud dataproc clusters create certisniff-spark --region=us-east1 \
-    --image-version=2.2-debian12 \
+    --image-version=2.2-debian12 --public-ip-address --enable-component-gateway \
     --master-machine-type=e2-standard-2 --master-boot-disk-type=pd-standard --master-boot-disk-size=100GB \
-    --num-workers=2 --worker-machine-type=e2-standard-2 --worker-boot-disk-type=pd-standard --worker-boot-disk-size=100GB \
+    --num-workers=6 --worker-machine-type=e2-standard-2 \
+    --worker-boot-disk-type=pd-balanced --worker-boot-disk-size=45GB \
     --properties="dataproc:pip.packages=cryptography==50.0.2" \
     --delete-max-idle=30m
 
 gcloud dataproc jobs submit pyspark processing/spark_parse.py \
-    --cluster=certisniff-spark --region=us-east1 --py-files=processing/parser.py -- \
+    --cluster=certisniff-spark --region=us-east1 --py-files=processing/parser.py --async -- \
     --input gs://<bucket>/raw --output gs://<bucket>/parsed \
     --start-date 2026-11-14 --end-date 2026-11-15 --start-tile <tile> --end-tile <tile>
 
