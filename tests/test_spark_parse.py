@@ -127,8 +127,8 @@ class SparkParseTests(unittest.TestCase):
         cls.spark.sparkContext.setLogLevel("ERROR")
         # Ship both modules to Spark's Python workers. (spark-submit does this
         # for the main script automatically; here spark_parse is imported.)
-        cls.spark.sparkContext.addPyFile(os.path.join(PROCESSING, "parser.py"))
-        cls.spark.sparkContext.addPyFile(os.path.join(PROCESSING, "spark_parse.py"))
+        for module in ("parser.py", "spark_common.py", "spark_parse.py"):
+            cls.spark.sparkContext.addPyFile(os.path.join(PROCESSING, module))
 
         cls.counters = spark_parse.QualityCounters(cls.spark.sparkContext)
         tiles = spark_parse.read_tiles(cls.spark, cls.raw, FIRST_TILE, BROKEN_TILE)

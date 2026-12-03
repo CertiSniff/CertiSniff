@@ -14,6 +14,9 @@ CT log (Let's Encrypt Sycamore 2027h1)
    -> GCS bucket raw/                          gzip-compressed tiles     [done]
    -> processing/spark_parse.py (Dataproc)     tiles -> certificates     [done: Nov 14-30 parsed]
    -> GCS bucket parsed/                       Parquet, one row per certificate, one folder per day
+   -> processing/spark_domains.py              certificates -> one row per domain name, split into parts
+   -> GCS bucket domains/                      Parquet, input for detection
+   -> processing/spark_profile.py              summary statistics (CSV) for the report and slides
    -> detection (Spark)                        flag lookalike domains
    -> GCS bucket results/                      flagged domains, aggregates
    -> charts / dashboard
@@ -31,7 +34,10 @@ ingest/
   find_tile.py     print the tile number logged at a given time (for choosing Spark input)
 processing/
   parser.py        turns tiles into certificate rows (parse_tile() is reused by Spark)
+  spark_common.py  shared Spark settings (UTC time zone, output file size, overwrite mode)
   spark_parse.py   Spark job: tiles -> Parquet, one row per certificate, split by day
+  spark_domains.py Spark job: certificates -> one row per domain name, split into suffix/site/...
+  spark_profile.py Spark job: summary statistics as small CSV files (for the report and slides)
 deploy/
   install.sh       installs backfill and stream as systemd services on the VM
   *.service        the two service definitions
@@ -39,10 +45,11 @@ tests/
   fake_ct_log.py   local fake CT log, for testing without the internet
   test_parser.py   unit tests for the parser
   test_spark_parse.py  Spark job tests with known answers (needs pyspark + Java)
+  test_spark_domains_profile.py  tests for spark_domains.py and spark_profile.py
 docs/
   parsing_runs.md  results of the Spark runs for Nov 14-30 (counts, times, per-day totals)
 requirements.txt
-requirements-dev.txt   adds pyspark, for running Spark locally
+requirements-dev.txt   adds pyspark, pandas, pyarrow, tldextract, for running Spark locally
 ```
 
 ## Setup
@@ -156,10 +163,12 @@ python ingest/find_tile.py 2026-12-01T00:00:00    # end tile (start of the day a
 
 ### Running locally
 
+Spark 3.5 needs **Java 17** (Java 21 breaks the pandas/Arrow step used by `spark_domains.py`). If you have several Java versions, set `JAVA_HOME` to Java 17 first.
+
 ```bash
-pip install -r requirements-dev.txt     # needs Java 17+
-python -m unittest tests/test_spark_parse.py -v
-spark-submit --py-files processing/parser.py processing/spark_parse.py \
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v       # all tests
+spark-submit --py-files processing/parser.py,processing/spark_common.py processing/spark_parse.py \
     --input data/raw --output data/parsed \
     --start-date <day> --end-date <day after> --start-tile <tile> --end-tile <tile>
 ```
@@ -177,7 +186,9 @@ gcloud services enable dataproc.googleapis.com
 #   pd-standard disk is very slow (about 12 MiB/s for 100 GB). pd-balanced counts against
 #   the "Persistent Disk SSD (GB)" quota (300 GB on our free trial): 6 x 45 GB = 270 GB.
 #   The master's pd-standard disk does not count against that quota.
-# - --public-ip-address lets the nodes download cryptography from PyPI.
+# - --public-ip-address lets the nodes download cryptography and tldextract from PyPI.
+# - '^#^' at the start of --properties changes the separator between properties to '#',
+#   so the comma between the two packages is kept as part of the package list.
 # - --enable-component-gateway gives access to the Spark UI from the console.
 # - --delete-max-idle deletes the cluster after 30 idle minutes, in case you forget.
 gcloud dataproc clusters create certisniff-spark --region=us-east1 \
@@ -185,11 +196,12 @@ gcloud dataproc clusters create certisniff-spark --region=us-east1 \
     --master-machine-type=e2-standard-2 --master-boot-disk-type=pd-standard --master-boot-disk-size=100GB \
     --num-workers=6 --worker-machine-type=e2-standard-2 \
     --worker-boot-disk-type=pd-balanced --worker-boot-disk-size=45GB \
-    --properties="dataproc:pip.packages=cryptography==50.0.2" \
+    --properties='^#^dataproc:pip.packages=cryptography==50.0.2,tldextract==5.4.0' \
     --delete-max-idle=30m
 
 gcloud dataproc jobs submit pyspark processing/spark_parse.py \
-    --cluster=certisniff-spark --region=us-east1 --py-files=processing/parser.py --async -- \
+    --cluster=certisniff-spark --region=us-east1 \
+    --py-files=processing/parser.py,processing/spark_common.py --async -- \
     --input gs://<bucket>/raw --output gs://<bucket>/parsed \
     --start-date 2026-11-14 --end-date 2026-11-15 --start-tile <tile> --end-tile <tile>
 
@@ -197,6 +209,49 @@ gcloud dataproc clusters delete certisniff-spark --region=us-east1   # when done
 ```
 
 The job prints a summary: tiles read, broken tiles, log entries, unreadable entries, and unique certificates per day.
+
+## Spark job: domain table
+
+`processing/spark_domains.py` turns `parsed/` (one row per certificate, domains as a list) into `domains/` (one row per domain name). Detection works on single names, so this is its input. Each name is split with the Public Suffix List (the `tldextract` package, using its built-in copy of the list, so it needs no internet):
+
+| name | suffix | registered_domain | site | platform |
+|---|---|---|---|---|
+| `secure.paypa1-login.com` | `com` | `paypa1-login.com` | `paypa1-login.com` | |
+| `shop.example.co.uk` | `co.uk` | `example.co.uk` | `example.co.uk` | |
+| `paypal-login.pages.dev` | `dev` | `pages.dev` | `paypal-login.pages.dev` | `pages.dev` |
+
+- `registered_domain`: what someone bought from a registrar.
+- `site`: what a visitor sees as "the website". On free hosting platforms (`pages.dev`, `github.io`, ...) anyone can get a subdomain, so phishing pages often live there; `site` is usually the column to check.
+- Other columns: `log_time`, `serial`, `issuer` (link back to the certificate), `is_wildcard` (name was `*.x`; the `*.` is removed), `site_label` (`site` without the suffix, e.g. `paypa1-login`), `subdomain`, `is_punycode` and `unicode_name` (`xn--pypal-4ve.com` decodes to `pаypal.com` with a Cyrillic `а`), `date`.
+- IP addresses, `localhost` and unknown endings get nulls in `suffix`, `registered_domain` and `site`.
+
+```bash
+gcloud dataproc jobs submit pyspark processing/spark_domains.py \
+    --cluster=certisniff-spark --region=us-east1 --py-files=processing/spark_common.py --async -- \
+    --input gs://<bucket>/parsed --output gs://<bucket>/domains \
+    --start-date 2026-11-14 --end-date 2026-12-01
+```
+
+Reading it from another Spark job:
+
+```python
+domains = spark.read.parquet("gs://<bucket>/domains").where("date = '2026-11-20'")
+```
+
+## Spark job: data profile
+
+`processing/spark_profile.py` reads `parsed/` and `domains/` and writes one small CSV per statistic (certificates per day and hour, CA share, names per certificate, validity, top suffixes, platforms, top registered domains, new sites per day, totals). Run it after the domain table.
+
+```bash
+gcloud dataproc jobs submit pyspark processing/spark_profile.py \
+    --cluster=certisniff-spark --region=us-east1 --py-files=processing/spark_common.py --async -- \
+    --parsed gs://<bucket>/parsed --domains gs://<bucket>/domains \
+    --output gs://<bucket>/results/profile --start-date 2026-11-14 --end-date 2026-12-01
+
+gcloud storage cp -r gs://<bucket>/results/profile .    # download the CSVs
+```
+
+`new_sites_per_day` counts sites not seen earlier **in the window**, so the first days are inflated (every site is "new" on day 1). Use the later days.
 
 ## Running on GCP
 

@@ -16,15 +16,16 @@ Steps:
 Get the tile range for a window with ingest/find_tile.py: the tile at the start
 of the first day, and the tile at the start of the day after the last day.
 
-Run on Dataproc (parser.py must be shipped with --py-files):
+Run on Dataproc (parser.py and spark_common.py must be shipped with --py-files):
   gcloud dataproc jobs submit pyspark processing/spark_parse.py \\
-      --cluster=<cluster> --region=us-east1 --py-files=processing/parser.py -- \\
+      --cluster=<cluster> --region=us-east1 \\
+      --py-files=processing/parser.py,processing/spark_common.py -- \\
       --input gs://<bucket>/raw --output gs://<bucket>/parsed \\
       --start-date 2026-11-14 --end-date 2026-11-15 \\
       --start-tile <tile> --end-tile <tile>
 
 Run locally (needs Java 17+ and pyspark; see README):
-  spark-submit --py-files processing/parser.py processing/spark_parse.py \\
+  spark-submit --py-files processing/parser.py,processing/spark_common.py processing/spark_parse.py \\
       --input data/raw --output data/parsed \\
       --start-date 2026-11-30 --end-date 2026-12-02 --start-tile 1803 --end-tile 1936
 """
@@ -33,14 +34,14 @@ import argparse
 import time
 from datetime import date
 
-from pyspark.sql import SparkSession, Window
+from pyspark.sql import Window
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 import parser as tile_parser  # processing/parser.py, shipped to the workers with --py-files
+from spark_common import create_spark_session  # processing/spark_common.py, also shipped
 
 TILES_PER_FOLDER = 1000           # each raw/ folder holds tiles ...000 to ...999
-ROWS_PER_OUTPUT_FILE = 5_000_000  # caps Parquet file size
 
 # Schema of one parsed entry, matching the dicts returned by parse_tile().
 ENTRY_SCHEMA = T.StructType([
@@ -165,22 +166,6 @@ def write_by_day(certificates, output):
      .parquet(output))
 
 
-def create_spark_session(app_name="certisniff-parse", master=None):
-    """Spark session with the settings this job needs. master is only set by tests;
-    spark-submit and Dataproc choose it otherwise."""
-    builder = SparkSession.builder
-    if master:
-        builder = builder.master(master)
-    return (builder
-            .appName(app_name)
-            # All times in the data are UTC; this makes to_date() split days in UTC too.
-            .config("spark.sql.session.timeZone", "UTC")
-            # Overwrite only the date folders a run writes, not the whole output.
-            .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
-            .config("spark.sql.files.maxRecordsPerFile", ROWS_PER_OUTPUT_FILE)
-            .getOrCreate())
-
-
 # ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
@@ -203,7 +188,7 @@ def parse_arguments():
 def main():
     args = parse_arguments()
     started = time.time()
-    spark = create_spark_session()
+    spark = create_spark_session("certisniff-parse")
 
     counters = QualityCounters(spark.sparkContext)
     tiles = read_tiles(spark, args.input, args.start_tile, args.end_tile)

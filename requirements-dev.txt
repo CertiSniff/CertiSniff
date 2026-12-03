@@ -1,5 +1,9 @@
 # Extra packages for running the Spark job and its tests on your own computer.
 # Not needed on the download VM. Install with:  pip install -r requirements-dev.txt
-# Spark also needs Java 17 or newer installed.
+# Spark 3.5 also needs Java 17 installed (Java 21 breaks the pandas/Arrow step).
 -r requirements.txt
 pyspark==3.5.*                 # same Spark version as Dataproc image 2.2 (Spark 3.5.3)
+pandas==2.2.*                  # used by spark_domains.py (mapInPandas)
+pyarrow>=14                    # moves data between Spark and pandas
+tldextract==5.4.0              # splits domain names with the Public Suffix List; same version as on Dataproc
+setuptools                     # PySpark 3.5 imports distutils, which Python 3.12+ no longer includes
