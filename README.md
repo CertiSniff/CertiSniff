@@ -38,6 +38,9 @@ processing/
   spark_parse.py   Spark job: tiles -> Parquet, one row per certificate, split by day
   spark_domains.py Spark job: certificates -> one row per domain name, split into suffix/site/...
   spark_profile.py Spark job: summary statistics as small CSV files (for the report and slides)
+reference/
+  brand_watchlist.csv  373 brands to detect: aliases, official domains, context flag
+  README.md        the CSV's columns, how detection should use it, changes made
 deploy/
   install.sh       installs backfill and stream as systemd services on the VM
   *.service        the two service definitions
