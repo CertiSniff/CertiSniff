@@ -27,6 +27,7 @@ const paths = {
   certificate: "M5 3h11l3 3v15H5z M9 8h6 M9 12h6 M9 16h3",
   stack: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
   download: "M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4",
+  search: "M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
   calendar: "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18",
 };
 const icon = (key) =>
@@ -37,7 +38,7 @@ const pages = {
   overview: [
     "Overview",
     "Monitoring overview",
-    "Certificate activity and brand coverage for the November 2026 parsing window.",
+    "November 14–30, 2026 · Certificate Transparency",
   ],
   watchlist: [
     "Watchlist",
@@ -64,8 +65,8 @@ $("nav").innerHTML = Object.entries(pages)
   .join("");
 $("#export").innerHTML = icon("download") + "Export CSV";
 
-function metric(label, value, caption, symbol, color, background) {
-  return `<article class="metric"><div class="metric-head"><span class="symbol" style="color:${color};background:${background}">${icon(symbol)}</span><small>${label}</small></div><strong>${value}</strong><p>${caption}</p></article>`;
+function metric(label, value, caption, symbol) {
+  return `<article class="metric"><div class="metric-head"><span class="symbol">${icon(symbol)}</span><small>${label}</small></div><strong>${value}</strong><p>${caption}</p></article>`;
 }
 function table(headers, rows) {
   return (
@@ -99,8 +100,8 @@ function coverage() {
   const sorted = Object.entries(buckets).sort((a, b) => b[1] - a[1]);
   return sorted
     .map(
-      ([key, count], i) =>
-        `<a href="#watchlist/${encodeURIComponent(key)}" class="bucket"><span>${escapeHTML(readable(key))}</span><span class="track"><i style="width:${(100 * count) / sorted[0][1]}%;background:hsl(${252 - i * 2} 52% ${59 + i * 2}%)"></i></span><b>${count}</b></a>`,
+      ([key, count]) =>
+        `<a href="#watchlist/${encodeURIComponent(key)}" class="bucket"><span>${escapeHTML(readable(key))}</span><span class="track"><i style="width:${(100 * count) / sorted[0][1]}%"></i></span><b>${count}</b></a>`,
     )
     .join("");
 }
@@ -191,20 +192,24 @@ function renderLookup(event) {
 }
 
 function overview() {
-  $("#view").innerHTML = `<section class="panel lookup"><h2>Domain lookup</h2>
-    <p>Enter a brand’s official domain to count suspected lookalikes in the selected dataset.</p>
-    <form id="lookup-form"><label>Brand domain or URL<input id="domain-input" type="text" required placeholder="amazon.com" autocapitalize="none" spellcheck="false"></label>
-    <label>Dataset<select id="lookup-source"><option value="run">Detection run${findings?.by_brand ? "" : " · unavailable"}</option>
-    <option value="example">Example · synthetic data</option></select></label>
-    <button class="button lookup-submit" type="submit">Find lookalikes</button></form>
+  $("#view").innerHTML =
+    `<section class="lookup" aria-labelledby="lookup-title">
+    <div class="lookup-body"><h2 id="lookup-title">Domain lookup</h2>
+    <p>Find suspected lookalikes for a brand’s official domain.</p>
+    <form id="lookup-form">
+      <div class="lookup-search">${icon("search")}<input id="domain-input" aria-label="Brand domain or URL" type="text" required placeholder="Enter a domain or URL" autocapitalize="none" spellcheck="false">
+      <button class="button lookup-submit" type="submit">Find lookalikes <span aria-hidden="true">→</span></button></div>
+      <label class="dataset">Dataset<select id="lookup-source"><option value="run">Detection run${findings?.by_brand ? "" : " · unavailable"}</option>
+        <option value="example">Example · synthetic data</option></select></label>
+    </form></div>
     <div id="lookup-result" role="status" aria-live="polite"></div></section>
     <section class="metrics" aria-label="Snapshot totals">
-    ${metric("Certificates", compact(sum("certs")), "After per-run deduplication", "certificate", "#7052cb", "#f0eafc")}
-    ${metric("Log entries", compact(sum("entries")), "Across all parsing runs", "stack", "#36729a", "#eaf3fa")}
-    ${metric("Watched brands", format(brands.length), "Across " + Object.keys(buckets).length + " industry groups", "findings", "#338378", "#e7f5ef")}
-    ${metric("Days observed", daily.length, "Nov 14 – 30, 2026 · UTC", "calendar", "#9d742a", "#faf1df")}
+    ${metric("Certificates", compact(sum("certs")), "After per-run deduplication", "certificate")}
+    ${metric("Log entries", compact(sum("entries")), "Across all parsing runs", "stack")}
+    ${metric("Watched brands", format(brands.length), "Across " + Object.keys(buckets).length + " industry groups", "findings")}
+    ${metric("Days observed", daily.length, "Nov 14 – 30, 2026 · UTC", "calendar")}
     </section><div class="dashboard-grid"><section class="panel chart">
-    <div class="sectionhead"><div><div class="kicker">Signal volume</div><h2>Certificate activity</h2></div><select id="range" aria-label="Chart date range"><option value="17">All 17 days</option><option value="7">Last 7 days</option></select></div>
+    <div class="sectionhead"><div><h2>Certificate activity</h2></div><select id="range" aria-label="Chart date range"><option value="17">All 17 days</option><option value="7">Last 7 days</option></select></div>
     <svg class="plot" role="group" aria-label="Daily certificate counts"></svg><div class="chartmeta"><span>Certificates per day</span><span id="readout"></span></div></section>
     <section class="panel"><div class="sectionhead"><div><h2>Brand coverage</h2><p>Watchlist distribution by industry</p></div></div><div class="coverage">${coverage()}</div><a class="textlink coverage-link" href="#watchlist">Explore watchlist →</a></section></div>
     <section class="panel"><div class="sectionhead"><div><h2>Parsing runs</h2><p>Sycamore 2027h1 · November 2026</p></div><a class="textlink" href="#runs">Run history →</a></div>${runTable()}</section>`;
@@ -232,7 +237,7 @@ function drawChart() {
   const grid = [16, 17, 18, 19, 20, 21]
     .map(
       (n) =>
-        `<text x="0" y="${y(n * 1e6) + 3}">${n}M</text><path d="M${left} ${y(n * 1e6)}H${width - right}" stroke="#36394c" stroke-dasharray="3 4"/>`,
+        `<text x="0" y="${y(n * 1e6) + 3}">${n}M</text><path d="M${left} ${y(n * 1e6)}H${width - right}" stroke="var(--line)" stroke-dasharray="3 4"/>`,
     )
     .join("");
   const step = Math.ceil(
@@ -248,10 +253,10 @@ function drawChart() {
   const dots = days
     .map(
       (d, i) =>
-        `<g tabindex="0" role="img" aria-label="Nov ${d.day}, ${format(d.count)} certificates"><circle cx="${x(i)}" cy="${y(d.count)}" r="9" fill="transparent"/><circle cx="${x(i)}" cy="${y(d.count)}" r="2.8" fill="#c6baff" stroke="#242238"/></g>`,
+        `<g tabindex="0" role="img" aria-label="Nov ${d.day}, ${format(d.count)} certificates"><circle cx="${x(i)}" cy="${y(d.count)}" r="9" fill="transparent"/><circle cx="${x(i)}" cy="${y(d.count)}" r="2.8" fill="#ffffff" stroke="var(--chart-line)"/></g>`,
     )
     .join("");
-  svg.innerHTML = `<defs><linearGradient id="fill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#9880fb" stop-opacity=".38"/><stop offset="1" stop-color="#9880fb" stop-opacity=".02"/></linearGradient></defs>${grid}<polygon points="${left},${bottom} ${points} ${width - right},${bottom}" fill="url(#fill)"/><polyline points="${points}" fill="none" stroke="#b3a0ff" stroke-width="2.8" stroke-linejoin="round"/>${dots}${labels}`;
+  svg.innerHTML = `<defs><linearGradient id="fill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="var(--chart-fill)" stop-opacity=".38"/><stop offset="1" stop-color="var(--chart-fill)" stop-opacity=".02"/></linearGradient></defs>${grid}<polygon points="${left},${bottom} ${points} ${width - right},${bottom}" fill="url(#fill)"/><polyline points="${points}" fill="none" stroke="var(--chart-line)" stroke-width="2.8" stroke-linejoin="round"/>${dots}${labels}`;
   const summary =
     "Daily avg. " +
     compact(days.reduce((s, d) => s + d.count, 0) / days.length);
@@ -277,7 +282,7 @@ function detail(row) {
         ]
       : Object.entries(row).map(([k, v]) => [readable(k), v]);
   $("#dialogContent").innerHTML =
-    "<h2>" +
+    '<h2 id="detail-title">' +
     escapeHTML(row.brand) +
     "</h2><dl>" +
     fields
@@ -293,7 +298,19 @@ function catalog() {
   const isBrands = current === "watchlist";
   if (!isBrands && !findings) {
     $("#view").innerHTML =
-      '<section class="panel empty"><h2>Load a detection run</h2><p>This snapshot includes parsing statistics and the watchlist. To review detected domains here, rebuild it with the local Parquet folder produced by spark_detect.py, then refresh.</p><pre class="help"><code>python3 dashboard/build.py --findings data/results/lookalikes</code></pre></section>';
+      `<section class="panel findings-state" aria-labelledby="findings-status">
+        <div class="findings-message">
+          <div class="file-stack" aria-hidden="true"><span>${icon("certificate")}</span></div>
+          <h2 id="findings-status">No detection run loaded</h2>
+          <p>Load your detector results to review flagged hostnames, or explore the domain lookup with example data.</p>
+          <a class="button primary" href="#overview/example">Try example lookup <span aria-hidden="true">→</span></a>
+        </div>
+        <details class="setup">
+          <summary>${icon("stack")} Load a detection run</summary>
+          <div><p>From the repository root, rebuild the snapshot using the Parquet output from <code>spark_detect.py</code>, then refresh this page.</p>
+          <pre class="help"><code>python3 dashboard/build.py --findings data/results/lookalikes</code></pre></div>
+        </details>
+      </section>`;
     $("#export").hidden = true;
     return;
   }
@@ -392,12 +409,19 @@ function route() {
   $("#export").hidden = false;
   $("#export").disabled = false;
   if ($("#detail").open) $("#detail").close();
-  if (current === "overview") overview();
-  else if (current === "runs") {
+  if (current === "overview") {
+    overview();
+    if (industry === "example") {
+      $("#domain-input").value = "amazon.com";
+      $("#lookup-source").value = "example";
+      renderLookup();
+      $("#domain-input").focus();
+    }
+  } else if (current === "runs") {
     $("#view").innerHTML =
       '<section class="panel">' +
       runTable() +
-      "<p>Each run keeps the earliest observation per serial and issuer within its own window. Certificates crossing run boundaries can appear twice.</p></section>";
+      '<p class="table-note">Each run keeps the earliest observation per serial and issuer within its own window. Certificates crossing run boundaries can appear twice.</p></section>';
     exportRows = runs;
   } else catalog();
   window.scrollTo(0, 0);
