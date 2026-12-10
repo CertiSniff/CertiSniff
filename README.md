@@ -23,6 +23,14 @@ or export the displayed data as CSV. The chart range also controls its CSV expor
 To regenerate the snapshot from `docs/parsing_runs.md` and `reference/brand_watchlist.csv`, run
 `python3 dashboard/build.py` from the repository root.
 
+### Add a brand
+
+On **Watchlist**, select **+ Add brand**, enter its official domains and matching aliases, and
+choose an industry or **Create a new bucket…**. Additions are saved in this browser for this
+dashboard. After saving, **Download full watchlist** exports the entire list, including the new
+entry. To use that CSV in the pipeline, pass the same file as `--watchlist` to both
+`processing/spark_detect.py` and `dashboard/build.py` when generating the next run.
+
 ### Load detection findings
 
 After the domain job has written its Parquet table, run the supplied detector with the repository

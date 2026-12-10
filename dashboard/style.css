@@ -579,8 +579,44 @@ code {
   justify-content: flex-start;
   margin-bottom: 18px;
 }
+.actions input,
+.industry-filter select {
+  height: 40px;
+}
 .actions input {
   width: min(330px, 100%);
+}
+.industry-filter {
+  display: inline-grid;
+  position: relative;
+  max-width: 100%;
+}
+.industry-filter select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline: 12px 38px;
+  min-width: 0;
+}
+.industry-filter::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .industry-filter select {
+    appearance: auto;
+    padding-inline-end: 12px;
+  }
+  .industry-filter::after {
+    display: none;
+  }
 }
 .count {
   margin-left: auto;
@@ -750,7 +786,7 @@ footer {
     width: 70%;
   }
   .lookup::before {
-  filter: hue-rotate(55deg) saturate(1.9) brightness(1.12);
+    filter: hue-rotate(55deg) saturate(1.9) brightness(1.12);
     right: -7%;
     width: 39%;
   }
@@ -822,7 +858,7 @@ footer {
     width: 100%;
   }
   .lookup::before {
-  filter: hue-rotate(55deg) saturate(1.9) brightness(1.12);
+    filter: hue-rotate(55deg) saturate(1.9) brightness(1.12);
     width: 34%;
     top: -47px;
     right: -8%;
@@ -883,4 +919,53 @@ footer {
   .pager {
     justify-content: space-between;
   }
+}
+
+#brand-form,
+#brand-form > label {
+  display: grid;
+  gap: 6px;
+}
+#brand-form {
+  gap: 14px;
+  margin-top: 18px;
+}
+#brand-form > label {
+  font-size: 13px;
+  font-weight: 600;
+}
+#brand-form input:not([type="checkbox"]),
+#brand-form select {
+  height: 40px;
+  width: 100%;
+  font-weight: normal;
+}
+#brand-form .context-check,
+.form-buttons,
+#brand-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.form-buttons {
+  justify-content: flex-end;
+}
+.brand-hint {
+  margin-top: 4px;
+  font-size: 12px;
+}
+#brand-error {
+  color: #a52334;
+  font-size: 13px;
+}
+#brand-error:empty {
+  display: none;
+}
+#brand-notice {
+  margin: 0 0 14px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--tint);
+  border-radius: 6px;
+  font-size: 13px;
 }

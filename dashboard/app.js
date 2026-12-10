@@ -1,7 +1,13 @@
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
-const { daily, runs, brands, buckets, findings } = snapshot;
+const { daily, runs, findings } = snapshot;
+const brands = [];
+const buckets = Object.create(null);
+const officialDomains = new Map();
+const localBrands = new Set();
+const unsavedBrands = [];
+const storagePrefix = "certisniff.watchlist.v1:" + location.pathname + ":";
 const format = (number) => number.toLocaleString("en-US");
 const compact = (number) => (number / 1e6).toFixed(1) + "M";
 const sum = (key) => runs.reduce((total, row) => total + row[key], 0);
@@ -105,14 +111,44 @@ function coverage() {
     )
     .join("");
 }
-const officialDomains = new Map();
-for (const brand of brands) {
-  for (const domain of brand.official_domains.split(";")) {
-    const key = domain.trim().toLowerCase();
-    if (!officialDomains.has(key)) officialDomains.set(key, new Set());
-    officialDomains.get(key).add(brand.brand);
+function refreshWatchlist() {
+  const baseNames = new Set(
+    snapshot.brands.map((row) => row.brand.toLowerCase()),
+  );
+  const additions = [...unsavedBrands];
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(storagePrefix)) continue;
+      const row = JSON.parse(localStorage.getItem(key));
+      if (
+        typeof row?.brand === "string" &&
+        typeof row.bucket === "string" &&
+        typeof row.official_domains === "string" &&
+        typeof row.aliases === "string" &&
+        !baseNames.has(row.brand.toLowerCase())
+      )
+        additions.push(row);
+    }
+  } catch {
+    // Browsers can restrict local storage when opening files directly.
+  }
+  localBrands.clear();
+  for (const row of additions) localBrands.add(row.brand);
+  brands.length = 0;
+  brands.push(...additions, ...snapshot.brands);
+  officialDomains.clear();
+  for (const key of Object.keys(buckets)) delete buckets[key];
+  for (const row of brands) {
+    buckets[row.bucket] = (buckets[row.bucket] || 0) + 1;
+    for (const domain of row.official_domains.split(";")) {
+      const key = domain.trim().toLowerCase();
+      if (!officialDomains.has(key)) officialDomains.set(key, new Set());
+      officialDomains.get(key).add(row.brand);
+    }
   }
 }
+
+refreshWatchlist();
 
 function lookupDomain(input) {
   let host;
@@ -177,6 +213,13 @@ function renderLookup(event) {
   }
   result.innerHTML = [...match.brands]
     .map((brand) => {
+      if (localBrands.has(brand) && !Object.hasOwn(run.by_brand, brand)) {
+        return (
+          "<p>" +
+          escapeHTML(brand) +
+          " is on your local watchlist. Run detection with the updated watchlist to see results.</p>"
+        );
+      }
       const { count, examples } = Object.hasOwn(run.by_brand, brand)
         ? run.by_brand[brand]
         : { count: 0, examples: [] };
@@ -294,6 +337,142 @@ function detail(row) {
     "</dl>";
   $("#detail").showModal();
 }
+function openBrandForm() {
+  $("#dialogContent").innerHTML = `
+    <h2 id="detail-title">Add brand</h2>
+    <p class="brand-hint">Saved in this browser. Export the updated watchlist to use it in a detection run.</p>
+    <form id="brand-form">
+      <label>Brand name<input name="brand" required autofocus placeholder="Acme"></label>
+      <label>Industry bucket<span class="industry-filter"><select name="bucket" required></select></span></label>
+      <label id="new-bucket-field" hidden>New bucket name<input name="newBucket" placeholder="Travel services" disabled></label>
+      <label>Official domains<input name="domains" required placeholder="acme.com; acme.co.uk" spellcheck="false"></label>
+      <label>Matching aliases<input name="aliases" required placeholder="acme; acmetravel" spellcheck="false"></label>
+      <p class="brand-hint">Separate multiple domains or aliases with semicolons.</p>
+      <label class="context-check"><input type="checkbox" name="context">Require a context word for this brand</label>
+      <p id="brand-error" role="alert"></p>
+      <div class="form-buttons"><button type="button" class="button" id="cancel-add">Cancel</button><button type="submit" class="button primary">Save brand</button></div>
+    </form>`;
+  const form = $("#brand-form");
+  const fields = form.elements;
+  fields.bucket.add(new Option("Choose a bucket", ""));
+  for (const key of Object.keys(buckets).sort())
+    fields.bucket.add(new Option(readable(key), key));
+  fields.bucket.add(new Option("Create a new bucket…", "+"));
+  fields.bucket.value = $("#bucket").value;
+  fields.bucket.onchange = () => {
+    const newBucket = fields.bucket.value === "+";
+    $("#new-bucket-field").hidden = !newBucket;
+    fields.newBucket.disabled = !newBucket;
+    fields.newBucket.required = newBucket;
+    if (newBucket) fields.newBucket.focus();
+  };
+  $("#cancel-add").onclick = () => $("#detail").close();
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    try {
+      saveBrand(form);
+    } catch (error) {
+      $("#brand-error").textContent = error.message;
+    }
+  };
+  $("#detail").showModal();
+}
+
+function saveBrand(form) {
+  const fields = form.elements;
+  const brand = fields.brand.value.trim();
+  if (!brand) throw new Error("Enter a brand name.");
+  if (brands.some((row) => row.brand.toLowerCase() === brand.toLowerCase()))
+    throw new Error("This brand is already on the watchlist.");
+  const bucket =
+    fields.bucket.value === "+"
+      ? fields.newBucket.value
+          .trim()
+          .toLowerCase()
+          .replace(/[ _-]+/g, "_")
+      : fields.bucket.value;
+  if (!/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(bucket))
+    throw new Error(
+      "Use letters and numbers for the bucket name, with spaces between words.",
+    );
+  const split = (value) => [
+    ...new Set(
+      value
+        .toLowerCase()
+        .split(/[;,]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const domains = split(fields.domains.value).map((domain) => {
+    if (/[/@:#?%\\\s]/u.test(domain))
+      throw new Error("Enter bare domains, such as acme.com.");
+    let host;
+    try {
+      host = new URL("https://" + domain).hostname.replace(/\.$/, "");
+    } catch {
+      host = "";
+    }
+    const labels = host.split(".");
+    if (
+      host.length > 253 ||
+      labels.length < 2 ||
+      !/[a-z]/.test(labels.at(-1)) ||
+      !labels.every((label) =>
+        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+      )
+    )
+      throw new Error("Enter a valid official domain, such as acme.com.");
+    return host;
+  });
+  if (!domains.length) throw new Error("Enter at least one official domain.");
+  const aliases = split(fields.aliases.value);
+  if (
+    !aliases.length ||
+    !aliases.every((alias) => /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(alias))
+  )
+    throw new Error(
+      "Each alias needs 3–63 letters, digits or hyphens, starting and ending with a letter or digit.",
+    );
+  const row = {
+    brand,
+    bucket,
+    aliases: aliases.join(";"),
+    official_domains: [...new Set(domains)].join(";"),
+    context_required: fields.context.checked ? "TRUE" : "FALSE",
+    phishing_evidence_url: "",
+  };
+  const key = storagePrefix + brand.toLowerCase();
+  let alreadySaved = false;
+  let sessionOnly = false;
+  try {
+    alreadySaved = localStorage.getItem(key) !== null;
+    if (!alreadySaved) localStorage.setItem(key, JSON.stringify(row));
+  } catch {
+    unsavedBrands.push(row);
+    sessionOnly = true;
+  }
+  if (alreadySaved) throw new Error("This brand is already on the watchlist.");
+  refreshWatchlist();
+  $("#detail").close();
+  selectedBucket = "";
+  catalog();
+  $("#query").value = brand;
+  $("#query").oninput();
+  const notice = $("#brand-notice");
+  notice.hidden = false;
+  notice.querySelector("span").textContent =
+    brand +
+    " added to " +
+    readable(bucket) +
+    "." +
+    (sessionOnly
+      ? " Browser storage is unavailable. Download the watchlist before closing this tab."
+      : "");
+  $("#download-watchlist").onclick = () =>
+    downloadCSV(brands, "certisniff-watchlist");
+}
+
 function catalog() {
   const isBrands = current === "watchlist";
   if (!isBrands && !findings) {
@@ -315,7 +494,8 @@ function catalog() {
     return;
   }
   $("#view").innerHTML =
-    `<section class="panel"><div class="actions"><input type="search" id="query" aria-label="Search records" placeholder="${isBrands ? "Search brands, domains, aliases…" : "Search hosts or brands…"}"><select id="bucket" aria-label="Industry"><option value="">All industries</option></select><span id="count" class="count" aria-live="polite"></span></div><div id="records"></div><div class="pager"></div></section>`;
+    `<section class="panel"><div class="actions"><input type="search" id="query" aria-label="Search records" placeholder="${isBrands ? "Search brands, domains, aliases…" : "Search hosts or brands…"}"><span class="industry-filter"><select id="bucket" aria-label="Industry"><option value="">All industries</option></select></span><span id="count" class="count" aria-live="polite"></span>${isBrands ? '<button id="add-brand" class="button primary">+ Add brand</button>' : ""}</div>${isBrands ? '<div id="brand-notice" hidden><span role="status"></span> <button class="button" id="download-watchlist">Download full watchlist</button></div>' : ""}<div id="records"></div><div class="pager"></div></section>`;
+  if (isBrands) $("#add-brand").onclick = openBrandForm;
   const rows = isBrands ? brands : findings.rows;
   [...new Set(rows.map((r) => r.bucket))]
     .sort()
@@ -426,15 +606,15 @@ function route() {
   } else catalog();
   window.scrollTo(0, 0);
 }
-$("#export").onclick = () => {
-  const keys = Object.keys(exportRows[0]);
+function downloadCSV(rows, filename) {
+  const keys = Object.keys(rows[0]);
   const quote = (v) =>
     '"' +
     String(v ?? "")
       .replace(/^[=+@\-\t\r]/, (c) => "'" + c)
       .replaceAll('"', '""') +
     '"';
-  const csv = [keys, ...exportRows.map((r) => keys.map((k) => r[k]))]
+  const csv = [keys, ...rows.map((r) => keys.map((k) => r[k]))]
     .map((r) => r.map(quote).join(","))
     .join("\r\n");
   const url = URL.createObjectURL(
@@ -442,11 +622,18 @@ $("#export").onclick = () => {
   );
   const link = document.createElement("a");
   link.href = url;
-  link.download = "certisniff-" + current + ".csv";
+  link.download = filename + ".csv";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+}
+$("#export").onclick = () => downloadCSV(exportRows, "certisniff-" + current);
 $("#close").onclick = () => $("#detail").close();
+window.addEventListener("storage", (event) => {
+  if (event.key !== null && !event.key.startsWith(storagePrefix)) return;
+  refreshWatchlist();
+  if (!$("#detail").open && (current === "watchlist" || current === "overview"))
+    route();
+});
 window.addEventListener("hashchange", route);
 window.addEventListener("resize", () => {
   if (current === "overview") drawChart();
