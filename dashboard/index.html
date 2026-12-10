@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#15182a" />
+    <title>Overview · CertiSniff</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="data.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a class="logo" href="#overview" aria-label="CertiSniff overview"
+          ><span class="mark" aria-hidden="true"><i></i></span>CertiSniff</a
+        >
+        <nav aria-label="Workspace"></nav>
+        <span class="source"><i></i> Local snapshot</span>
+      </div>
+    </header>
+    <main>
+      <div class="intro">
+        <div>
+          <div class="eyebrow"><b></b> Certificate intelligence</div>
+          <h1></h1>
+          <p id="subtitle"></p>
+        </div>
+        <button id="export" class="button"></button>
+      </div>
+      <div id="view"></div>
+    </main>
+    <footer><span>CertiSniff</span>Let’s Encrypt · Sycamore 2027h1</footer>
+    <dialog id="detail">
+      <button id="close" aria-label="Close details">×</button>
+      <div id="dialogContent"></div>
+    </dialog>
+  </body>
+</html>

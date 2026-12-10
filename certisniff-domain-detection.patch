@@ -1,0 +1,473 @@
+diff --git a/README.md b/README.md
+index f0eac8f..99167c0 100644
+--- a/README.md
++++ b/README.md
+@@ -17,7 +17,7 @@ CT log (Let's Encrypt Sycamore 2027h1)
+    -> processing/spark_domains.py              certificates -> one row per domain name, split into parts
+    -> GCS bucket domains/                      Parquet, input for detection
+    -> processing/spark_profile.py              summary statistics (CSV) for the report and slides
+-   -> detection (Spark)                        flag lookalike domains
++   -> processing/spark_detect.py               shortlist suspected brand lookalikes
+    -> GCS bucket results/                      flagged domains, aggregates
+    -> charts / dashboard
+ ```
+@@ -38,6 +38,8 @@ processing/
+   spark_parse.py   Spark job: tiles -> Parquet, one row per certificate, split by day
+   spark_domains.py Spark job: certificates -> one row per domain name, split into suffix/site/...
+   spark_profile.py Spark job: summary statistics as small CSV files (for the report and slides)
++  domain_detection.py  Offline, indexed watchlist matcher
++  spark_detect.py      Spark job: domain table to a deduplicated lookalike shortlist
+ deploy/
+   install.sh       installs backfill and stream as systemd services on the VM
+   *.service        the two service definitions
+@@ -253,6 +255,50 @@ gcloud storage cp -r gs://<bucket>/results/profile .    # download the CSVs
+ 
+ `new_sites_per_day` counts sites not seen earlier **in the window**, so the first days are inflated (every site is "new" on day 1). Use the later days.
+ 
++## Spark job: suspected brand lookalikes
++
++Open `watchlist.example.csv` in Excel or another spreadsheet editor and save a working copy
++such as `watchlist.csv`. Add a row for each brand, or enter additional domains on another
++row with the same brand, bucket, and context setting. Separate multiple aliases or
++domains in one cell with semicolons. Use bare hostnames, such as `paypal.com`, in
++`official_domains`. The seven starter bucket names in the sheet are examples. New
++buckets can use lowercase letters, digits, and underscores. Use `context_required`
++for short or common names. The loader also accepts JSON with the same fields.
++
++```bash
++spark-submit --py-files processing/spark_common.py,processing/domain_detection.py processing/spark_detect.py \
++    --input data/domains --output data/results/lookalikes-nov14-30 \
++    --watchlist watchlist.csv --start-date 2026-11-14 --end-date 2026-12-01
++```
++
++The watchlist is read by the driver. On Dataproc, ship it with `--files` and pass its
++worker-local filename as `--watchlist`. Give each run a fresh output path. The job
++keeps one result per hostname and brand, with the first observation in the requested
++window and the token and rule that triggered the match. For counts across certificate
++reissues, count distinct hostnames. To count websites or tenants instead, deduplicate
++on `site`.
++
++The matcher checks an exact alias, an insertion, deletion or substitution, or an
++adjacent swap on a domain-label token. It indexes one-character deletions of the
++watchlist aliases to avoid comparing every certificate name against every brand.
++Aliases shorter than five characters use exact matching with context words such as
++`login` or `tracking`. Known official domains are excluded at DNS label boundaries,
++with a separate check for tenants of shared hosting platforms. Punycode labels are
++decoded before comparison. A full Unicode confusable-skeleton pass and brand names
++concatenated with arbitrary words are outside this first pass.
++
++### Evidence review after matching
++
++The output is labeled `suspected_lookalike`. Certificate Transparency and spelling
++similarity provide leads. For a second pass, attach dated evidence from independent
++sources such as registration metadata, DNS and a reputable threat feed. An optional
++LLM call can summarize that evidence and propose a review outcome with the IDs of the
++evidence it used. Keep an `insufficient_evidence` outcome, including when no page or
++reputation data exists. A feed-confirmed result should record the feed and timestamp.
++Measure the LLM's added value on a labeled sample, using the deterministic matcher
++alone as the baseline and reporting false positives by bucket. The Spark job makes
++no requests to the candidate hosts or to an LLM provider.
++
+ ## Running on GCP
+ 
+ The download scripts run on a small VM and write to a GCS bucket in the same region (us-east1). Run steps 1–4 in [Cloud Shell](https://shell.cloud.google.com) (a free browser terminal with `gcloud` installed), or anywhere with the gcloud CLI.
+diff --git a/processing/domain_detection.py b/processing/domain_detection.py
+new file mode 100644
+index 0000000..0346387
+--- /dev/null
++++ b/processing/domain_detection.py
+@@ -0,0 +1,198 @@
++"""Offline brand-lookalike screening for the Certificate Transparency domain table."""
++
++from collections import defaultdict
++import csv
++from dataclasses import dataclass
++import json
++from pathlib import Path
++import re
++
++CONTEXT = frozenset({
++    "account", "auth", "billing", "delivery", "login", "pay", "payment",
++    "recover", "secure", "signin", "support", "track", "tracking", "verify", "wallet",
++})
++METHOD_ORDER = {"exact_alias": 0, "one_edit": 1, "transposition": 2}
++
++
++def hostname(value):
++    """Normalize a bare watchlist hostname while rejecting URLs and wildcards."""
++    if not isinstance(value, str):
++        raise ValueError("Official domains must be strings.")
++    domain = value.strip().rstrip(".").encode("idna").decode("ascii").lower()
++    if len(domain) > 253 or "." not in domain or not all(
++        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
++        for label in domain.split(".")
++    ) or not re.search(r"[a-z]", domain.rsplit(".", 1)[-1]):
++        raise ValueError(f"Expected a bare official hostname, got {value!r}.")
++    return domain
++
++
++@dataclass(frozen=True)
++class Brand:
++    name: str
++    bucket: str
++    aliases: tuple[str, ...]
++    official_domains: tuple[str, ...]
++    context_required: bool = False
++
++
++def _watchlist_rows(path):
++    if path.suffix.lower() != ".csv":
++        return json.loads(path.read_text(encoding="utf-8"))
++    with path.open(encoding="utf-8-sig", newline="") as stream:
++        reader = csv.DictReader(stream)
++        required = {"brand", "bucket", "aliases", "official_domains"}
++        if not required.issubset(reader.fieldnames or ()):
++            raise ValueError("Watchlist CSV must include brand, bucket, aliases, and official_domains.")
++        entries = []
++        for row in reader:
++            if None in row:
++                raise ValueError(f"Watchlist CSV row {reader.line_num} has too many fields.")
++            if not any(row.values()):
++                continue
++            context = (row.get("context_required") or "").strip().lower()
++            if context not in {"", "false", "true"}:
++                raise ValueError(f"Watchlist CSV row {reader.line_num}: use TRUE or FALSE for context_required.")
++            entries.append({
++                "brand": (row["brand"] or "").strip(),
++                "bucket": (row["bucket"] or "").strip(),
++                "aliases": [x.strip() for x in (row["aliases"] or "").lower().split(";") if x.strip()],
++                "official_domains": [x.strip() for x in (row["official_domains"] or "").split(";") if x.strip()],
++                "context_required": context == "true",
++            })
++        return entries
++
++
++def load_watchlist(path):
++    entries = _watchlist_rows(Path(path))
++    if not isinstance(entries, list) or not entries:
++        raise ValueError("The watchlist must contain at least one brand.")
++    brands = {}
++    for entry in entries:
++        if not isinstance(entry, dict):
++            raise ValueError("Each watchlist entry must be a JSON object.")
++        name, bucket = entry.get("brand"), entry.get("bucket")
++        aliases, domains = entry.get("aliases"), entry.get("official_domains")
++        require_context = entry.get("context_required", False)
++        if (not isinstance(name, str) or not name.strip() or not isinstance(bucket, str)
++                or not re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", bucket)):
++            raise ValueError(f"Invalid brand or bucket in {entry!r}.")
++        if not isinstance(aliases, list) or not aliases or not all(
++            isinstance(alias, str) and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])", alias)
++            for alias in aliases
++        ):
++            raise ValueError(f"{name}: aliases must be lowercase hostname labels of 3–63 characters.")
++        if not isinstance(domains, list) or not domains or type(require_context) is not bool:
++            raise ValueError(f"{name}: provide official domains and a boolean context_required.")
++        name = name.strip()
++        domains = [hostname(domain) for domain in domains]
++        previous = brands.get(name.casefold())
++        if previous:
++            if previous.bucket != bucket or previous.context_required != require_context:
++                raise ValueError(f"{name}: repeated entries must use the same bucket and context setting.")
++            name = previous.name
++            aliases = [*previous.aliases, *aliases]
++            domains = [*previous.official_domains, *domains]
++        brands[name.casefold()] = Brand(name, bucket, tuple(dict.fromkeys(aliases)),
++                                         tuple(dict.fromkeys(domains)), require_context)
++    return tuple(brands.values())
++
++
++def deletions(value):
++    return {value[:i] + value[i + 1:] for i in range(len(value))}
++
++
++def match_method(alias, label):
++    """Distinguish one Levenshtein edit from an adjacent swap."""
++    if alias == label:
++        return "exact_alias"
++    difference = len(alias) - len(label)
++    if abs(difference) == 1:
++        shorter, longer = (label, alias) if difference > 0 else (alias, label)
++        return "one_edit" if shorter in deletions(longer) else None
++    if difference:
++        return None
++    positions = [i for i, (a, b) in enumerate(zip(alias, label)) if a != b]
++    if len(positions) == 1:
++        return "one_edit"
++    if len(positions) == 2:
++        i, j = positions
++        if j == i + 1 and alias[i] == label[j] and alias[j] == label[i]:
++            return "transposition"
++    return None
++
++
++def tokens(label):
++    label = label.casefold()
++    if label.startswith("xn--"):
++        try:
++            label = label.encode("ascii").decode("idna").casefold()
++        except UnicodeError:
++            return ()
++    return tuple(dict.fromkeys(value for value in (label, *label.split("-")) if len(value) >= 3))
++
++
++@dataclass(frozen=True)
++class Hit:
++    bucket: str
++    brand: str
++    alias: str
++    matched_token: str
++    match_method: str
++    label_source: str
++    context_signal: bool
++
++
++class WatchlistMatcher:
++    def __init__(self, watchlist):
++        self.brands = defaultdict(list)
++        self.by_deletion = defaultdict(set)
++        self.official = set()
++        for brand in watchlist:
++            self.official.update(brand.official_domains)
++            for alias in brand.aliases:
++                self.brands[alias].append(brand)
++                if len(alias) >= 5:
++                    for short in deletions(alias):
++                        self.by_deletion[short].add(alias)
++
++    def candidate_aliases(self, label):
++        matches = {label}
++        if len(label) >= 4:
++            matches.update(self.by_deletion.get(label, ()))
++            for short in deletions(label):
++                if len(short) >= 5 and short in self.brands:
++                    matches.add(short)
++                matches.update(self.by_deletion.get(short, ()))
++        return {alias for alias in matches if alias in self.brands}
++
++    def match(self, name, site_label, subdomain=None, platform=None):
++        if not site_label:
++            return ()
++        # Walk label boundaries so an official hostname embedded in another name
++        # never passes the allowlist. A shared hosting parent cannot vouch for tenants.
++        name = name.lower().rstrip(".")
++        labels = name.split(".")
++        for i in range(len(labels) - 1):
++            suffix = ".".join(labels[i:])
++            if suffix in self.official and (i == 0 or suffix != platform):
++                return ()
++        sources = [(site_label, "site")]
++        if subdomain:
++            sources.extend((label, "subdomain") for label in subdomain.split("."))
++        labels_to_check = [(token, origin) for label, origin in sources for token in tokens(label)]
++        context = any(token in CONTEXT for token, _ in labels_to_check)
++        best = {}
++        for token, origin in labels_to_check:
++            for alias in self.candidate_aliases(token):
++                method = match_method(alias, token)
++                if not method or (len(alias) < 5 and method != "exact_alias"):
++                    continue
++                for brand in self.brands[alias]:
++                    if (len(alias) < 5 or brand.context_required) and not context:
++                        continue
++                    hit = Hit(brand.bucket, brand.name, alias, token, method, origin, context)
++                    order = (METHOD_ORDER[method], origin != "site", alias, token)
++                    if brand.name not in best or order < best[brand.name][0]:
++                        best[brand.name] = (order, hit)
++        return tuple(best[name][1] for name in sorted(best))
+diff --git a/processing/spark_detect.py b/processing/spark_detect.py
+new file mode 100644
+index 0000000..165cfb9
+--- /dev/null
++++ b/processing/spark_detect.py
+@@ -0,0 +1,75 @@
++"""Read CertiSniff domain Parquet and write suspected brand lookalikes to Parquet."""
++
++import argparse
++from dataclasses import asdict
++from datetime import date
++from functools import lru_cache
++
++from pyspark.sql import functions as F
++from pyspark.sql import types as T
++
++from domain_detection import WatchlistMatcher, load_watchlist
++from spark_common import create_spark_session
++
++EVIDENCE = ("bucket", "brand", "alias", "matched_token", "match_method", "label_source", "context_signal")
++DOMAIN_FIELDS = ("name", "site", "site_label", "subdomain", "platform", "registered_domain",
++                 "is_punycode", "log_time")
++MATCH_SCHEMA = T.StructType([
++    *[T.StructField(name, T.StringType()) for name in ("name", "site", "registered_domain", "platform")],
++    T.StructField("is_punycode", T.BooleanType()),
++    T.StructField("log_time", T.TimestampType()),
++    *[T.StructField(name, T.StringType()) for name in EVIDENCE if name != "context_signal"],
++    T.StructField("context_signal", T.BooleanType()),
++])
++
++
++def detect_domains(domains, watchlist):
++    """Keep one result per hostname and brand over the supplied date window."""
++    def score(batches):
++        import pandas as pd
++
++        match = lru_cache(maxsize=16_384)(WatchlistMatcher(watchlist).match)
++        for batch in batches:
++            records = []
++            for row in batch.itertuples(index=False):
++                for hit in match(row.name, row.site_label, row.subdomain, row.platform):
++                    metadata = {key: getattr(row, key) for key in
++                                ("name", "site", "registered_domain", "platform", "is_punycode", "log_time")}
++                    records.append({**metadata, **asdict(hit)})
++            if records:
++                yield pd.DataFrame.from_records(records, columns=MATCH_SCHEMA.fieldNames())
++
++    matched = (domains.where(F.col("site_label").isNotNull() & F.col("log_time").isNotNull())
++               .select(*DOMAIN_FIELDS)
++               .mapInPandas(score, schema=MATCH_SCHEMA))
++    details = F.struct("log_time", *[key for key in MATCH_SCHEMA.fieldNames() if key not in
++                                  ("name", "brand", "log_time")])
++    return (matched.groupBy("name", "brand").agg(F.min(details).alias("first"))
++            .select("name", "brand", "first.*")
++            .withColumnRenamed("log_time", "first_seen_in_window")
++            .withColumn("verdict", F.lit("suspected_lookalike")))
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--input", required=True, help="Input domain Parquet folder")
++    parser.add_argument("--output", required=True, help="New output folder for the detection window")
++    parser.add_argument("--watchlist", required=True, help="Local CSV or JSON watchlist, available to the Spark driver")
++    parser.add_argument("--start-date", required=True, type=date.fromisoformat)
++    parser.add_argument("--end-date", required=True, type=date.fromisoformat, help="Exclusive")
++    args = parser.parse_args()
++    if args.start_date >= args.end_date:
++        parser.error("--end-date must be after --start-date.")
++    watchlist = load_watchlist(args.watchlist)
++    spark = create_spark_session("certisniff-detect")
++    try:
++        domains = (spark.read.parquet(args.input)
++                   .where((F.col("date") >= args.start_date.isoformat())
++                          & (F.col("date") < args.end_date.isoformat())))
++        detect_domains(domains, watchlist).write.mode("errorifexists").parquet(args.output)
++    finally:
++        spark.stop()
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/test_domain_detection.py b/tests/test_domain_detection.py
+new file mode 100644
+index 0000000..ee94a75
+--- /dev/null
++++ b/tests/test_domain_detection.py
+@@ -0,0 +1,88 @@
++"""Deterministic candidate screening for CertiSniff."""
++
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "processing"))
++from domain_detection import Brand, WatchlistMatcher, load_watchlist, match_method
++
++
++class WatchlistTests(unittest.TestCase):
++    def setUp(self):
++        self.matcher = WatchlistMatcher((
++            Brand("PayPal", "payments", ("paypal",), ("paypal.com",)),
++            Brand("Apple", "work_accounts", ("apple",), ("apple.com",), True),
++            Brand("UPS", "shipping", ("ups",), ("ups.com",)),
++            Brand("GitHub", "work_accounts", ("github",), ("github.com", "github.io")),
++        ))
++
++    def test_one_edit_and_transposition(self):
++        for token in ("paypa1", "paypl", "payppal"):
++            with self.subTest(token=token):
++                result, = self.matcher.match(f"{token}-login.example", f"{token}-login")
++                self.assertEqual((result.brand, result.match_method, result.context_signal),
++                                 ("PayPal", "one_edit", True))
++        result, = self.matcher.match("payapl.example", "payapl")
++        self.assertEqual(result.match_method, "transposition")
++        self.assertIsNone(match_method("paypal", "xxypal"))
++
++    def test_official_domain_requires_dns_label_boundary(self):
++        self.assertFalse(self.matcher.match("login.paypal.com", "paypal", "login"))
++        result, = self.matcher.match("paypal.com.other.example", "other", "paypal.com")
++        self.assertEqual((result.match_method, result.label_source), ("exact_alias", "subdomain"))
++
++    def test_official_hosting_parent_does_not_suppress_tenant(self):
++        result, = self.matcher.match("paypal-login.github.io", "paypal-login", platform="github.io")
++        self.assertEqual(result.brand, "PayPal")
++
++    def test_short_and_ambiguous_aliases_need_context(self):
++        self.assertFalse(self.matcher.match("ups.example", "ups"))
++        self.assertFalse(self.matcher.match("up5-tracking.example", "up5-tracking"))
++        self.assertFalse(self.matcher.match("apple-orchard.example", "apple-orchard"))
++        result, = self.matcher.match("ups-tracking.example", "ups-tracking")
++        self.assertEqual(result.brand, "UPS")
++
++    def test_punycode_label_is_compared_in_unicode(self):
++        label = "p\u0430ypal".encode("idna").decode("ascii")
++        result, = self.matcher.match(f"{label}.example", label)
++        self.assertEqual((result.brand, result.matched_token), ("PayPal", "p\u0430ypal"))
++
++    def test_best_evidence_is_returned_once_for_each_brand(self):
++        result, = self.matcher.match("paypa1.paypal-help.example", "paypal-help", "paypa1")
++        self.assertEqual((result.match_method, result.label_source), ("exact_alias", "site"))
++
++    def test_editable_csv_accepts_custom_buckets_and_extra_domains(self):
++        with tempfile.TemporaryDirectory() as folder:
++            path = Path(folder) / "watchlist.csv"
++            path.write_text(
++                "brand,bucket,aliases,official_domains,context_required\n"
++                "Example Brand,custom_bucket,example;examplemail,example.com,FALSE\n"
++                "Example Brand,custom_bucket,example,example.co.uk,FALSE\n",
++                encoding="utf-8-sig",
++            )
++            brand, = load_watchlist(path)
++            self.assertEqual(brand.bucket, "custom_bucket")
++            self.assertEqual(brand.official_domains, ("example.com", "example.co.uk"))
++            matcher = WatchlistMatcher((brand,))
++            self.assertFalse(matcher.match("login.example.co.uk", "example", "login"))
++            hit, = matcher.match("examplemail-login.other", "examplemail-login")
++            self.assertEqual(hit.brand, "Example Brand")
++
++    def test_watchlist_rejects_non_hostnames(self):
++        with tempfile.TemporaryDirectory() as folder:
++            path = Path(folder) / "watchlist.json"
++            entry = {"brand": "PayPal", "bucket": "payments", "aliases": ["paypal"],
++                     "official_domains": ["PAYPAL.COM."]}
++            path.write_text(json.dumps([entry]))
++            self.assertEqual(load_watchlist(path)[0].official_domains, ("paypal.com",))
++            entry["official_domains"] = ["https://paypal.com/login"]
++            path.write_text(json.dumps([entry]))
++            with self.assertRaises(ValueError):
++                load_watchlist(path)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/watchlist.example.csv b/watchlist.example.csv
+new file mode 100644
+index 0000000..dfb7c4e
+--- /dev/null
++++ b/watchlist.example.csv
+@@ -0,0 +1,15 @@
++brand,bucket,aliases,official_domains,context_required
++Microsoft,work_accounts,microsoft;outlook;office365;microsoft365,microsoft.com;microsoft365.com;microsoftonline.com;outlook.com;office.com;live.com,FALSE
++Google,work_accounts,google;gmail,google.com;gmail.com,FALSE
++Apple,work_accounts,apple;icloud,apple.com;icloud.com,TRUE
++PayPal,payments,paypal,paypal.com,FALSE
++Chase,banking,chase;jpmorganchase,chase.com;jpmorganchase.com,TRUE
++Wells Fargo,banking,wellsfargo,wellsfargo.com,FALSE
++USPS,shipping,usps,usps.com,TRUE
++DHL,shipping,dhl,dhl.com,TRUE
++Facebook,social,facebook,facebook.com;fb.com,FALSE
++Instagram,social,instagram,instagram.com,FALSE
++WhatsApp,social,whatsapp,whatsapp.com,FALSE
++LinkedIn,social,linkedin,linkedin.com,FALSE
++Coinbase,crypto,coinbase,coinbase.com,FALSE
++Amazon,shopping,amazon,amazon.com;amazon.ca;amazon.co.uk;amazon.de,FALSE

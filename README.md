@@ -6,6 +6,43 @@ Every public TLS certificate is published in a Certificate Transparency (CT) log
 
 Final project for NYU CS6513 Big Data, Fall 2026.
 
+## Open the dashboard
+
+Open [dashboard/index.html](dashboard/index.html) in a browser. It works offline without installation.
+On Overview, enter an official domain such as `amazon.com` or paste an HTTPS URL and select
+**Find lookalikes**. The result shows the brand, the count of distinct suspected hostnames for
+that brand across the selected dataset, and up to five matching names. The bundled example runs
+the project matcher on seven synthetic observations. Amazon has three matches in that example.
+With a detection run loaded, the lookup defaults to that run and counts all its hostname–brand
+pairs, including those beyond the 5,000-row table preview.
+
+The overview charts daily certificate volume from the November 14–30 parsing report.
+Select an industry to filter the watchlist, open a brand for its aliases and official domains,
+or export the displayed data as CSV. The chart range also controls its CSV export.
+
+To regenerate the snapshot from `docs/parsing_runs.md` and `reference/brand_watchlist.csv`, run
+`python3 dashboard/build.py` from the repository root.
+
+### Load detection findings
+
+After the domain job has written its Parquet table, run the supplied detector with the repository
+watchlist. Use a fresh output directory for each window. For local Spark setup see the Java and
+Python requirements below.
+
+```bash
+spark-submit --py-files processing/spark_common.py,processing/domain_detection.py processing/spark_detect.py \
+    --input data/domains --output data/results/lookalikes \
+    --watchlist reference/brand_watchlist.csv --start-date 2026-11-14 --end-date 2026-12-01
+python3 dashboard/build.py --findings data/results/lookalikes
+```
+
+Refresh the dashboard and open Findings. The builder uses PyArrow from
+`requirements-dev.txt` for Parquet input. For a cloud run, download the result folder first.
+The dashboard includes up to 5,000 hostname–brand matches and reports the full result count.
+Search or filter the included rows and open a hostname to inspect its alias, matching rule,
+context signal and first observation. The detector uses certificate names and spelling
+similarity to produce candidates for review. The bundled snapshot contains no detection output.
+
 ## Pipeline
 
 ```
@@ -17,9 +54,9 @@ CT log (Let's Encrypt Sycamore 2027h1)
    -> processing/spark_domains.py              certificates -> one row per domain name, split into parts
    -> GCS bucket domains/                      Parquet, input for detection
    -> processing/spark_profile.py              summary statistics (CSV) for the report and slides
-   -> detection (Spark)                        flag lookalike domains
+   -> processing/spark_detect.py               shortlist suspected brand lookalikes
    -> GCS bucket results/                      flagged domains, aggregates
-   -> charts / dashboard
+   -> dashboard/index.html                     local certificate monitoring dashboard
 ```
 
 The download scripts save to a local folder for testing, or straight to a Google Cloud Storage bucket with `--output gs://<bucket>/raw`.
