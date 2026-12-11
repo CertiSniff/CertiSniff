@@ -13,7 +13,9 @@ from contextlib import closing
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "dashboard"), str(ROOT / "processing")]
 from feed import write_snapshot
-from live_campaigns import available_tile_paths, commit_batch, next_tile, open_state, process_batch, snapshot
+from live_campaigns import (
+    available_tile_paths, batch_tile_limit, commit_batch, next_tile, open_state, process_batch, snapshot,
+)
 from server import Feed, build_dashboard
 
 HOUR = "2026-11-22T02:00:00.000Z"
@@ -23,6 +25,12 @@ HAS_SPARK = all(importlib.util.find_spec(package)
 
 
 class DashboardLiveTests(unittest.TestCase):
+    def test_live_batch_shrinks_with_available_memory(self):
+        observed = [None, 4096, 4095, 2048, 2047, 0]
+        self.assertEqual([batch_tile_limit(128, 32, memory) for memory in observed],
+                         [128, 128, 64, 64, 32, 32])
+        self.assertEqual(batch_tile_limit(400, 400, 0), 400)
+
     def test_campaign_crosses_threshold_and_updates_without_duplicates(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

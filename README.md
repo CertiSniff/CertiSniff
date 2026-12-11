@@ -468,6 +468,19 @@ Point the dashboard at the result with `--investigation-feed gs://…/investigat
 The service retains pending cases and automatically retries when Gemini
 is temporarily unavailable.
 
+For the supervised one-node deployment, install both
+`deploy/certisniff-detector.service` and `deploy/certisniff-investigator.service`.
+Restore the SQLite checkpoint to `/var/lib/certisniff-detector/progress.db`
+before starting the units. Set `CERTISNIFF_TILE_INPUT`, `CERTISNIFF_WATCHLIST`,
+and `CERTISNIFF_DETECTOR_FEED` in `/etc/certisniff-live.conf`. The two services
+share the request queue under `/var/lib/certisniff-investigator`.
+
+The detector service waits 45 seconds after an exit and resumes from the
+last committed tile. Before relaunching Spark, it releases any abandoned
+YARN application tagged for this detector. Its normal cap is 128 tiles. It reduces that cap to 64
+below 4 GiB of available memory and 32 below 2 GiB. The snapshot reports the
+actual batch size, its cap, and memory available at the start of the batch.
+
 ### Evaluate coordination on a labeled simulation
 
 From the repository root, use the development environment with PySpark and Java.

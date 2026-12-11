@@ -130,6 +130,23 @@ def available_tile_paths(spark, root, first, max_tiles):
     return paths
 
 
+def available_memory_mib():
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def batch_tile_limit(max_tiles, min_tiles, memory_mib):
+    if memory_mib is None or memory_mib >= 4096:
+        return max_tiles
+    divisor = 4 if memory_mib < 2048 else 2
+    return max(min_tiles, max_tiles // divisor)
+
+
 def process_batch(spark, paths, watchlist, db, first, retain_hours):
     from pyspark.sql import functions as F
     from pyspark import StorageLevel
@@ -157,7 +174,7 @@ def process_batch(spark, paths, watchlist, db, first, retain_hours):
                    .agg(F.min("first_seen").alias("first_seen"))
                    .select(F.date_format("hour_utc", iso_utc), "brand", "pattern", "site", "suffix",
                            F.date_format("first_seen", iso_utc)))
-        observations = (tuple(row) for row in changes.toLocalIterator(prefetchPartitions=True))
+        observations = (tuple(row) for row in changes.toLocalIterator())
         commit_batch(db, first, first + len(paths) - 1, observations, data_through, retain_hours)
     finally:
         entries.unpersist()
@@ -177,6 +194,8 @@ def main():
                         help="local evidence queue shared with the investigation service")
     parser.add_argument("--poll-seconds", type=int, default=60)
     parser.add_argument("--max-tiles", type=int, default=400)
+    parser.add_argument("--min-tiles", type=int,
+                        help="minimum adaptive batch size on Linux nodes under memory pressure")
     parser.add_argument("--retain-hours", type=int, default=48)
     parser.add_argument("--min-sites", type=int, default=5)
     parser.add_argument("--once", action="store_true")
@@ -184,6 +203,8 @@ def main():
     if (args.start_tile is not None and args.start_tile < 0
             or min(args.poll_seconds, args.max_tiles, args.retain_hours) < 1 or args.min_sites < 2):
         parser.error("use a nonnegative tile, positive limits, and a threshold of at least two sites")
+    if args.min_tiles is not None and not 1 <= args.min_tiles <= args.max_tiles:
+        parser.error("--min-tiles must be between 1 and --max-tiles")
     if args.publish_gcs and not args.publish_gcs.startswith("gs://"):
         parser.error("--publish-gcs must be a gs:// object URI")
 
@@ -195,10 +216,14 @@ def main():
             while True:
                 started = time.monotonic()
                 first = next_tile(db)
-                paths = available_tile_paths(spark, args.input, first, args.max_tiles)
+                memory_mib = available_memory_mib()
+                limit = batch_tile_limit(args.max_tiles, args.min_tiles or args.max_tiles, memory_mib)
+                paths = available_tile_paths(spark, args.input, first, limit)
                 if paths:
                     process_batch(spark, paths, watchlist, db, first, args.retain_hours)
-                    last_batch = {"tiles": len(paths), "seconds": round(time.monotonic() - started, 2)}
+                    last_batch = {"tiles": len(paths), "limit": limit,
+                                  "available_memory_mib": memory_mib,
+                                  "seconds": round(time.monotonic() - started, 2)}
                 if args.investigation_requests:
                     from live_evidence import process_request
 
@@ -220,11 +245,12 @@ def main():
                         continue
                 print(json.dumps({"batch_tiles": len(paths), "next_tile": next_tile(db),
                                   "data_through": feed["data_through"],
+                                  "batch_limit": limit, "available_memory_mib": memory_mib,
                                   "campaigns": len(feed["campaigns"]),
                                   "cycle_seconds": round(time.monotonic() - started, 2)}), flush=True)
                 if args.once:
                     break
-                time.sleep(1 if len(paths) == args.max_tiles else args.poll_seconds)
+                time.sleep(1 if len(paths) == limit else args.poll_seconds)
     finally:
         spark.stop()
 

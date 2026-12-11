@@ -12,7 +12,7 @@ EnvironmentFile=/etc/certisniff-investigator.conf
 StateDirectory=certisniff-investigator
 LoadCredential=gemini_key:/etc/certisniff-gemini.key
 UMask=0077
-ExecStart=/usr/bin/python3 -m processing.live_investigations --live-feed /tmp/certisniff-live-state/live.json --state /var/lib/certisniff-investigator --output ${CERTISNIFF_INVESTIGATION_FEED}
+ExecStart=/usr/bin/python3 -m processing.live_investigations --live-feed /var/lib/certisniff-detector/live.json --state /var/lib/certisniff-investigator --output ${CERTISNIFF_INVESTIGATION_FEED}
 Restart=on-failure
 RestartSec=15
 

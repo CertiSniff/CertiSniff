@@ -1,0 +1,22 @@
+[Unit]
+Description=CertiSniff live Spark detector
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/certisniff-agent
+Environment=PYTHONUNBUFFERED=1
+Environment=CLOUDSDK_CONFIG=/var/lib/certisniff-detector/gcloud
+EnvironmentFile=/etc/certisniff-live.conf
+StateDirectory=certisniff-detector
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/certisniff-agent/deploy/run_live_detector.sh
+Restart=always
+RestartSec=45
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
