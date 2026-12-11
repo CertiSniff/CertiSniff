@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b111a">
+  <title>CertiSniff · Campaign Monitor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <aside class="rail">
+    <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"><i></i></span><span>CertiSniff<small>CT intelligence</small></span></a>
+    <nav aria-label="Dashboard">
+      <a class="nav-link active" href="#overview"><span aria-hidden="true">▥</span> Overview</a>
+      <a class="nav-link" href="#campaigns"><span aria-hidden="true">◎</span> Campaigns</a>
+      <a class="nav-link" href="#pipeline"><span aria-hidden="true">⤷</span> Data pipeline</a>
+    </nav>
+    <div class="rail-bottom"><span class="rail-dot"></span> NYU Dataproc snapshot</div>
+  </aside>
+  <main id="overview">
+    <header class="topbar">
+      <div>Workspace <span class="slash">/</span> <strong>Campaign monitor</strong></div>
+      <div id="feed-status" class="feed pending" role="status"><span></span> Connecting</div>
+    </header>
+    <div class="content">
+      <section class="intro" aria-labelledby="heading">
+        <div>
+          <div class="eyebrow"><span></span> CERTIFICATE TRANSPARENCY</div>
+          <h1 id="heading">Campaign monitor</h1>
+          <p>Track bursts of lookalike domains and inspect the evidence behind each verdict.</p>
+        </div>
+        <div class="window"><span>Historical run · UTC</span><strong id="run-date">—</strong><small id="feed-caption">Loading campaign data</small></div>
+      </section>
+      <section class="stats" aria-label="Historical run metrics">
+        <article class="stat"><div class="stat-label">Domain rows scanned</div><strong id="stat-rows">—</strong><small id="stat-time">Dataproc batch</small></article>
+        <article class="stat"><div class="stat-label">Unique target-day sites</div><strong id="stat-sites">—</strong><small id="stat-matches">Lookalike rule matches</small></article>
+        <article class="stat"><div class="stat-label">Candidate campaigns</div><strong id="stat-campaigns">—</strong><small id="stat-brands">Across monitored brands</small></article>
+        <article class="stat"><div class="stat-label">AI-reviewed campaigns</div><strong id="stat-reviewed">—</strong><small id="stat-calls">Groq calls</small></article>
+      </section>
+
+      <section class="workspace" id="campaigns" aria-labelledby="campaign-heading">
+        <div class="list-panel panel">
+          <header class="panel-header">
+            <div><h2 id="campaign-heading">Campaigns</h2><p id="list-subtitle">Loading shortlist</p></div>
+            <button type="button" class="text-button" id="reset-filters" hidden>Clear filters</button>
+          </header>
+          <div class="filters">
+            <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" aria-label="Search campaigns" placeholder="Search brand or pattern"></label>
+            <select id="source" aria-label="Filter by source">
+              <option value="all">All sources</option>
+              <option value="historical">Dataproc run</option>
+              <option value="live">Live feed</option>
+            </select>
+            <select id="review-status" aria-label="Filter by review status">
+              <option value="all">All statuses</option>
+              <option value="reviewed">Reviewed</option>
+              <option value="pending">Pending review</option>
+              <option value="candidate">Candidate</option>
+            </select>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th scope="col">Campaign</th><th scope="col" title="Distinct sites">Sites</th><th scope="col">First seen <span>UTC</span></th><th scope="col">Status</th></tr></thead>
+              <tbody id="campaign-rows"></tbody>
+            </table>
+          </div>
+          <div id="empty" class="empty" hidden></div>
+          <footer class="pagination"><span id="page-label"></span><div><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div></footer>
+        </div>
+        <section class="detail panel" id="detail" aria-label="Selected campaign">
+          <div class="empty">Select a campaign to inspect its evidence.</div>
+        </section>
+      </section>
+
+      <section class="panel pipeline" id="pipeline" aria-labelledby="pipeline-heading">
+        <header class="panel-header"><div><h2 id="pipeline-heading">Data pipeline</h2><p id="pipeline-caption">Reduction across the historical run</p></div></header>
+        <div class="pipeline-stages" id="pipeline-stages"></div>
+        <footer id="pipeline-foot"></footer>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

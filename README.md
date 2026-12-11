@@ -63,8 +63,9 @@ CT log (Let's Encrypt Sycamore 2027h1)
    -> GCS bucket domains/                      Parquet, input for detection
    -> processing/spark_profile.py              summary statistics (CSV) for the report and slides
    -> processing/spark_detect.py               shortlist suspected brand lookalikes
-   -> GCS bucket results/                      flagged domains, aggregates
-   -> dashboard/index.html                     local certificate monitoring dashboard
+   -> processing/spark_campaigns.py            group lookalike sites into candidate campaigns
+   -> GCS bucket results/                      findings, campaign shortlists, and run metrics
+   -> dashboards and live Gemini investigations
 ```
 
 The download scripts save to a local folder for testing, or straight to a Google Cloud Storage bucket with `--output gs://<bucket>/raw`.
@@ -83,12 +84,16 @@ processing/
   spark_parse.py   Spark job: tiles -> Parquet, one row per certificate, split by day
   spark_domains.py Spark job: certificates -> one row per domain name, split into suffix/site/...
   spark_profile.py Spark job: summary statistics as small CSV files (for the report and slides)
+  spark_campaigns.py Spark job: match lookalike sites and shortlist hourly bursts
+  review_campaigns.py review the shortlist with a Groq-hosted model
+  live_investigations.py review live campaigns with Gemini and publish investigation status
+  live_evidence.py exchange evidence requests with the live Spark driver
 reference/
   brand_watchlist.csv  373 brands to detect: aliases, official domains, context flag
   README.md        the CSV's columns, how detection should use it, changes made
 deploy/
   install.sh       installs backfill and stream as systemd services on the VM
-  *.service        the two service definitions
+  *.service        systemd definitions for ingestion and live investigations
 tests/
   fake_ct_log.py   local fake CT log, for testing without the internet
   test_parser.py   unit tests for the parser
@@ -300,6 +305,242 @@ gcloud storage cp -r gs://<bucket>/results/profile .    # download the CSVs
 ```
 
 `new_sites_per_day` counts sites not seen earlier **in the window**, so the first days are inflated (every site is "new" on day 1). Use the later days.
+
+## Campaign detection and AI review
+
+Spark prunes the date partitions and columns it reads, groups repeated observations by site
+and day, and broadcast-joins site-label tokens with the watchlist aliases. The first version
+looks for exact and common letter-for-digit substitutions in hyphen-delimited tokens and
+excludes official domains for the matched brand. It shortlists fixed UTC-hour bursts of at
+least five distinct matching sites by default. The evidence includes up to five example
+sites and historical daily and peak hourly counts. Fixed hour boundaries can split a burst,
+and certificate data alone cannot confirm coordination or phishing.
+
+Start with November 22, 2026 and seven prior days. From the repo root, with a running Dataproc
+cluster, use a fresh output prefix for each run:
+
+```bash
+PROJECT=project-ecdcf0e3-ff3d-4596-862
+BUCKET=certisniff-7f3c9a2e8b614d05
+OUT="gs://$BUCKET/results/campaigns/2026-11-22-$(date -u +%Y%m%dT%H%M%SZ)"
+gcloud storage cp reference/brand_watchlist.csv "$OUT/brand_watchlist.csv"
+
+gcloud dataproc jobs submit pyspark processing/spark_campaigns.py \
+    --project="$PROJECT" --cluster=certisniff-spark --region=us-east1 \
+    --py-files=processing/spark_common.py -- \
+    --input "gs://$BUCKET/domains" --watchlist "$OUT/brand_watchlist.csv" \
+    --output "$OUT" --date 2026-11-22 --history-days 7 --min-sites 5 --review-limit 20
+
+gcloud storage cat "$OUT/metrics/part-*.json"
+```
+
+The job writes `shortlist/` and `pattern_history/` as Parquet, plus `metrics/` and a
+bounded `review_queue/` as JSON Lines. For a smoke test, pass `--history-days 1
+--files-per-day 1 --review-limit 1` to read one Parquet file from each day. The
+counts and campaign history then apply only to the selected files. Omit
+`--files-per-day` for the full benchmark.
+
+When submitting directly to YARN, set the executor count and cores before the
+Python filename. For example, `--conf spark.dynamicAllocation.enabled=false
+--num-executors 4 --executor-cores 2 --executor-memory 3g` requests up to eight
+concurrent task slots if the queue can allocate the resources.
+
+On macOS or Linux, export `GROQ_API_KEY` in the
+shell where you run the reviewer. The following commands retrieve the compact queue
+and make live Groq calls:
+
+```bash
+gcloud storage cat "$OUT/review_queue/_SUCCESS" && \
+    gcloud storage cat "$OUT/review_queue/part-*.json" > campaign-queue.jsonl
+python processing/review_campaigns.py --queue campaign-queue.jsonl \
+    --output campaign-verdicts --max-calls 10
+```
+
+The reviewer sends aggregate campaign evidence. It exposes one read-only
+`get_pattern_history` lookup for the current campaign, uses at most two calls per
+campaign, and requires a call budget for each invocation. It saves one JSON verdict
+per campaign and reuses it when the evidence and model are unchanged. The default
+model is `openai/gpt-oss-20b` on Groq. To use another Groq model, set `--model` or
+`GROQ_MODEL` to a model that supports local tool calls and strict structured outputs.
+
+For the scaling experiment, run the same input window at two worker counts and
+record job wall time, input rows per second, and shuffle bytes from the Spark UI.
+Report the input rows, unique sites, suspicious sites, and campaign counts from
+`metrics/`. The per-row AI baseline is arithmetic only. For example, 546,094,921 rows
+at 500 input and 100 output tokens per row would cost about $491,485 at illustrative
+rates of $1 per million input tokens and $4 per million output tokens. Use the actual
+input count for the benchmark window when comparing against its campaign review budget.
+
+## Campaign dashboard
+
+The browser dashboard reads one small JSON response and refreshes every five
+seconds. It shows the historical run, incoming campaigns, and saved verdicts
+without sending browser requests to Groq or reading Parquet from the browser.
+The Python server binds to the local loopback address by default.
+
+Import a downloaded Dataproc results ZIP once using the local Spark setup, then
+start the dashboard:
+
+```bash
+python dashboard/import_results.py ~/Downloads/campaigns-20261210T033518Z.zip
+python3 dashboard/server.py
+```
+
+Open [the local dashboard](http://127.0.0.1:8765/). The importer saves the
+historical snapshot under `data/dashboard/`. The server also reads the existing
+Groq verdicts and any later verdicts written to `data/dashboard/verdicts/`.
+Use `--historical` or `--verdicts` for other paths.
+
+### Agent-led Spark investigations
+
+The investigation worker uses the same campaign queue as the existing reviewer. It
+can request pattern history, compare the same naming pattern across brands, or
+backtest a proposed cross-brand alert over prior days.
+
+```mermaid
+flowchart LR
+    D["Spark campaign detector"] --> Q["Campaign queue"]
+    D --> P["Hourly Parquet and coverage"]
+    Q --> C["Persistent case"]
+    C --> A["Investigation model"]
+    A -->|"Typed job request"| W["Investigation worker"]
+    W -->|"Submit with saved request ID"| S["Dataproc Spark job"]
+    P --> S
+    S -->|"Result and coverage"| W
+    W -->|"Save job ID or result"| C
+    C --> UI["Campaign dashboard"]
+```
+
+The case moves through `ready → submitting → waiting_for_spark → ready` until
+it reaches a verdict. The worker writes each request to disk before submitting it
+and reuses that request ID after a lost response. While Spark runs, the model is
+idle and the worker can make progress on other cases. After a restart, use the
+same case directory and backend settings to resume. The case retains the
+model's reason for each job and its result or failure.
+
+For an existing Dataproc environment:
+
+1. Add `--export-investigation-data` to the campaign Spark job with the target
+   date and history window you want to investigate. Use its output
+   `investigation/` subdirectory as the aggregate root. The job exports all
+   hourly matches and records the input dates. A date missing from that coverage,
+   including a date read with `--files-per-day`, is reported as missing evidence.
+2. Stage `processing/spark_investigation.py` in GCS where the cluster can read it.
+   The worker uses your active gcloud credentials to submit to the configured
+   cluster and read result objects, and it uses `GROQ_API_KEY` for model turns.
+3. From the repository root, run the worker with the queue you want to investigate.
+   The default job cap is eight per case and can be set with `--max-jobs`.
+
+```bash
+python -m processing.investigate_campaigns \
+  --queue data/campaign-review/2026-11-22/queue.jsonl \
+  --state data/investigations \
+  --project YOUR_PROJECT --region YOUR_REGION --cluster YOUR_CLUSTER \
+  --spark-script gs://YOUR_BUCKET/code/spark_investigation.py \
+  --aggregate-root gs://YOUR_BUCKET/results/YOUR_RUN/investigation \
+  --output-root gs://YOUR_BUCKET/results/investigation-jobs
+```
+
+The dashboard reads `data/investigations` by default. Use the server's
+`--investigations` option if you chose another path. For the Trezor replay,
+the historical queue begins with the 39-site burst and the Nov 21 result.
+The seven-day follow-up needs the hourly export covering Nov 15–21. Detector
+backtests are evidence for review and do not deploy a rule.
+
+#### Connect investigations to the live feed
+
+On the live Dataproc driver node, install the investigator service under
+`/opt/certisniff-agent`. Configure `CERTISNIFF_INVESTIGATION_FEED` in
+`/etc/certisniff-investigator.conf` with the private GCS snapshot location.
+The service reads Gemini's key from the root-only credential referenced by
+`deploy/certisniff-investigator.service`. The live model defaults to
+`gemini-3.5-flash-lite`; use `CERTISNIFF_GEMINI_MODEL` to configure it.
+
+Enable the evidence queue in the running detector with
+`--investigation-requests /var/lib/certisniff-investigator/requests`. Add
+`processing/live_evidence.py` and `processing/spark_investigation.py`
+to its `--py-files`. Retain the detector checkpoint when replacing the
+Spark job. The existing driver executes the requested evidence queries from
+its retained hourly observations. Partial days and same-hour match counts
+are reported explicitly.
+
+Point the dashboard at the result with `--investigation-feed gs://…/investigations.json`.
+The service retains pending cases and automatically retries when Gemini
+is temporarily unavailable.
+
+### Evaluate coordination on a labeled simulation
+
+From the repository root, use the development environment with PySpark and Java.
+Set `GROQ_API_KEY` and either `GOOGLE_API_KEY` or `GEMINI_API_KEY` in `.env`.
+
+```bash
+python benchmarks/coordination_simulation.py --output data/benchmarks/labeled-coordination-v1
+```
+
+The fixed fixture has ten synthetic cases, five coordinated and five benign. It
+includes planted bursts, recurring activity from independent actors, legitimate
+brand domains, and a planted burst below the five-site shortlist threshold. The
+runner uses the existing Spark detector and investigation worker and publishes
+only synthetic aggregates to the model APIs. Spark runs locally.
+
+`report.json` records the confusion counts, accuracy, precision, recall, F1, and
+job choices for GPT-OSS 20B, GPT-OSS 120B, and Gemini 3.8 Flash. The end-to-end
+scores include the cases filtered out by Spark. Reviewer-only scores use only
+shortlisted cases. `needs_review` counts as unflagged in the automatic-escalation
+scores and is also reported separately. The case traces preserve each Spark result
+and verdict. Rerunning with the same output directory reuses completed cases.
+Use a fresh output directory for an independent repeat.
+If a model hits its API quota, unfinished cases stay pending. The matched scores
+include only the same cases completed by every model.
+
+### Publish live campaigns from NYU Dataproc
+
+The live worker polls for new consecutive CT tiles, parses and matches them in
+Spark, and commits the cursor and matched sites together in a SQLite checkpoint
+on the Spark driver. It updates an hourly campaign as additional sites arrive.
+Only matched sites reach the driver. The compact feed contains the latest 100
+qualifying campaigns within the retained window, which is 48 hours by default.
+
+On the NYU VM, use the same project files and HDFS watchlist as the historical
+job. Ensure Python can import `cryptography`, `pandas`, `pyarrow`, and
+`tldextract` on the driver and executors. If these are absent on the workers,
+ship a Linux Python environment with Spark's `--archives` option. The first launch
+needs a recent CT tile number. The worker resumes from its saved checkpoint
+on subsequent launches.
+
+To publish to the CertiSniff bucket, the NYU runtime account needs read access
+to `raw/` and object write access scoped to `results/dashboard/`. The
+previous `domains/` grant is for the historical job.
+
+```bash
+BUCKET=certisniff-7f3c9a2e8b614d05
+WATCHLIST="hdfs:///user/$(id -un)/certisniff/input/brand_watchlist.csv"
+mkdir -p "$HOME/certisniff-live-state"
+
+spark-submit --master yarn --deploy-mode client \
+  --conf spark.yarn.maxAppAttempts=1 --conf spark.sql.shuffle.partitions=24 \
+  --py-files dashboard/feed.py,processing/spark_common.py,processing/spark_parse.py,processing/parser.py,processing/spark_domains.py,processing/spark_campaigns.py \
+  dashboard/live_campaigns.py \
+  --input "gs://$BUCKET/raw/" --watchlist "$WATCHLIST" \
+  --checkpoint "$HOME/certisniff-live-state/progress.db" --start-tile "$START_TILE" \
+  --output "$HOME/certisniff-live-state/live.json" \
+  --publish-gcs "gs://$BUCKET/results/dashboard/live.json"
+```
+
+Set `START_TILE` before the first run. To verify access with a small batch,
+append `--once --max-tiles 5`. Remove those flags for a continuous run.
+On the Mac, point the dashboard at the published snapshot:
+
+```bash
+python3 dashboard/server.py \
+  --live-feed gs://certisniff-7f3c9a2e8b614d05/results/dashboard/live.json
+```
+
+New campaigns enter the dashboard as pending review. To review one, make a
+JSON Lines queue containing that campaign and run `processing/review_campaigns.py`
+with `--output data/dashboard/verdicts` and an explicit call budget. The dashboard
+will attach its verdict on refresh. Live snapshots contain recent observations
+and do not imply that a full lookback was collected.
 
 ## Running on GCP
 

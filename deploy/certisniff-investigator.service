@@ -1,0 +1,20 @@
+[Unit]
+Description=CertiSniff live Gemini investigator
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/certisniff-agent
+Environment=PYTHONUNBUFFERED=1
+Environment=CLOUDSDK_CONFIG=/var/lib/certisniff-investigator/gcloud
+EnvironmentFile=/etc/certisniff-investigator.conf
+StateDirectory=certisniff-investigator
+LoadCredential=gemini_key:/etc/certisniff-gemini.key
+UMask=0077
+ExecStart=/usr/bin/python3 -m processing.live_investigations --live-feed /tmp/certisniff-live-state/live.json --state /var/lib/certisniff-investigator --output ${CERTISNIFF_INVESTIGATION_FEED}
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
