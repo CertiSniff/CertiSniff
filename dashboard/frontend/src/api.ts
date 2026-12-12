@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+let signingIn = false;
+
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, {cache: "no-store", ...options});
   if (!response.ok) {
     const data = await response.json().catch(() => null);
+    if (response.status === 401 && data?.signIn && !signingIn) {
+      signingIn = true;
+      location.replace("/api/session?" + new URLSearchParams({next: location.pathname + location.search}));
+    }
     throw new Error(data?.error ?? "The workspace could not load this data.");
   }
   return response.json() as Promise<T>;

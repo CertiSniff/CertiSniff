@@ -1,0 +1,23 @@
+[Unit]
+Description=CertiSniff private dashboard API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/certisniff-dashboard
+StateDirectory=certisniff-dashboard
+Environment=CLOUDSDK_CONFIG=/var/lib/certisniff-dashboard/gcloud
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/certisniff-dashboard-api.env
+ExecStart=/usr/bin/python3 /opt/certisniff-dashboard/dashboard/server.py --cloud --host 0.0.0.0 --port 8765 --analyst-state /var/lib/certisniff-dashboard/analyst.db --domain-findings /opt/certisniff-dashboard/data/dashboard/domain-findings.db
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,30 @@ Open [the analyst dashboard](http://127.0.0.1:8765/). The **Alert inbox** starts
 live alerts. Open a campaign or individual domain to see why it was flagged, what evidence
 is available, and where related alerts fit.
 
+### Deploy the React dashboard on Vercel
+
+Import this repository into Vercel and select `dashboard/frontend` as the project root.
+The checked-in `vercel.json` selects Vite, builds to `dist`, and forwards same-origin
+`/api/*` requests to the CertiSniff HTTPS gateway on Cloud Run. The frontend requires
+no GCP credentials or Vercel environment variables.
+
+Open the resulting Vercel URL and enter the workspace password. Project members who
+already have access to the GCP secret can retrieve only the password with:
+
+```bash
+gcloud secrets versions access 1 --secret=certisniff-dashboard-access \
+  --project=project-ecdcf0e3-ff3d-4596-862 |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["password"])'
+```
+
+The HTTPS gateway issues an eight-hour session cookie and forwards authenticated requests
+to the private Python API. That API reads the campaign and investigation snapshots and
+intake metrics using its read-only GCP identity. The Spark batch search index and hosted
+analyst database live on the API VM's persistent disk. The workers publish independently
+of the dashboard, including while the frontend has no visitors.
+
+### Analyst workflow
+
 - **Investigate.** Start an investigation to move the alert to **Investigating**.
   Open a campaign's matched hostname to inspect it individually, or follow a domain's
   campaign links to see the cluster. Expand **Automated assessment and supporting queries**

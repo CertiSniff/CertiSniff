@@ -2,9 +2,11 @@
 
 import argparse
 from datetime import datetime, timezone
+from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import os
 from pathlib import Path
 import subprocess
 import sqlite3
@@ -140,6 +142,9 @@ def main():
                         help="Search index built from the original spark_detect Parquet output")
     parser.add_argument("--raw-tiles", help="Cloud Storage raw tile prefix for the live ingestion metrics")
     args = parser.parse_args()
+    gateway_token = os.environ.get("CERTISNIFF_GATEWAY_TOKEN")
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not gateway_token:
+        parser.error("Set CERTISNIFF_GATEWAY_TOKEN when listening outside loopback.")
     if args.raw_tiles is not None and not args.raw_tiles.startswith("gs://"):
         parser.error("--raw-tiles must be a gs:// URI")
     raw_metrics = RawTelemetry(args.raw_tiles or ("gs://certisniff-7f3c9a2e8b614d05/raw" if args.cloud else None))
@@ -156,7 +161,16 @@ def main():
                                     Path("data/dashboard/verdicts")]
 
     class Handler(BaseHTTPRequestHandler):
+        def authorize_gateway(self):
+            supplied = self.headers.get("X-CertiSniff-Gateway", "")
+            if gateway_token and not compare_digest(supplied.encode(), gateway_token.encode()):
+                self.send_json(401, {"error": "API gateway authorization required."})
+                return False
+            return True
+
         def do_GET(self):
+            if not self.authorize_gateway():
+                return
             request = urlsplit(self.path)
             route = request.path
             if route == "/api/dashboard":
@@ -218,6 +232,8 @@ def main():
                 self.send_error(404)
 
         def do_POST(self):
+            if not self.authorize_gateway():
+                return
             handlers = {
                 "/api/allowlist": analyst.update_allowlist,
                 "/api/review": analyst.update_review,
