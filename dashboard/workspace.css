@@ -1,0 +1,27 @@
+.shell { width: min(1400px, calc(100% - 64px)); margin-inline: auto; }
+.app-header { position: sticky; top: 0; z-index: 2; color: #e9f0f7; background: #142235; border-bottom: 1px solid #25374c; }
+.header-inner { display: flex; align-items: center; gap: 34px; min-height: 62px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; flex: none; font-size: 20px; font-weight: 750; letter-spacing: -.045em; }
+.brand-mark { width: 24px; height: 24px; position: relative; border: 1px solid #9bb8d7; border-radius: 6px; }
+.brand-mark::before { content: ""; position: absolute; inset: 5px; border: 1px solid #a7caec; border-radius: 50%; }
+.brand-mark::after { content: ""; position: absolute; width: 5px; height: 5px; background: #8de0c2; border: 1px solid #142235; border-radius: 50%; right: 3px; top: 3px; }
+.header-inner nav { display: flex; align-self: stretch; gap: 26px; }
+.nav-link { display: flex; align-items: center; color: #aabbd0; position: relative; font-size: 13px; font-weight: 550; white-space: nowrap; }
+.nav-link:hover, .nav-link[aria-current] { color: #fff; }
+.nav-link[aria-current]::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: #8dbdea; }
+.feed { flex: none; display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 12px; font-weight: 600; color: #c1cddd; white-space: nowrap; }
+.feed span { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.feed.connected { color: #a8e2c9; }
+.feed.stale, .feed.unavailable { color: #f5c98e; }
+
+@media (max-width: 910px) {
+  .shell { width: calc(100% - 36px); }
+  .header-inner, .header-inner nav { gap: 18px; }
+}
+@media (max-width: 720px) {
+  .shell { width: calc(100% - 26px); }
+  .app-header { position: static; }
+  .header-inner { min-height: 53px; gap: 5px 12px; padding-top: 11px; flex-wrap: wrap; }
+  .header-inner nav { order: 2; width: 100%; min-height: 34px; gap: 8px; justify-content: space-between; }
+  .nav-link { font-size: clamp(11px, 2vw, 13px); }
+}

@@ -13,12 +13,20 @@ import time
 from feed import write_snapshot
 
 
+DOMAIN_LIMIT = 500
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS progress (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     next_tile INTEGER NOT NULL,
     processed_tiles INTEGER NOT NULL DEFAULT 0,
     data_through TEXT
+);
+CREATE TABLE IF NOT EXISTS batch_metrics (
+    end_tile INTEGER PRIMARY KEY, finished_at TEXT NOT NULL, tiles INTEGER NOT NULL,
+    parsed_rows INTEGER NOT NULL, cleaned_sites INTEGER NOT NULL, matched_rows INTEGER NOT NULL,
+    inserted_rows INTEGER NOT NULL, updated_rows INTEGER NOT NULL, seconds REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS observations (
     hour_utc TEXT NOT NULL, brand TEXT NOT NULL, pattern TEXT NOT NULL,
@@ -48,18 +56,34 @@ def next_tile(db):
     return db.execute("SELECT next_tile FROM progress").fetchone()[0]
 
 
-def commit_batch(db, first, end, observations, data_through, retain_hours):
+def commit_batch(db, first, end, observations, data_through, retain_hours, metrics=None):
     # Holding the write lock protects the cursor from a competing driver.
     with db:
         db.execute("BEGIN IMMEDIATE")
         if next_tile(db) != first:
             raise RuntimeError("Checkpoint changed while processing this batch")
-        db.executemany("""
-            INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(hour_utc, brand, pattern, site) DO UPDATE SET
-                first_seen = excluded.first_seen, suffix = excluded.suffix
-            WHERE excluded.first_seen < observations.first_seen
-        """, observations)
+        inserted = updated = matched = 0
+        for observation in observations:
+            matched += 1
+            result = db.execute("""
+                INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(hour_utc, brand, pattern, site) DO NOTHING
+            """, observation)
+            if result.rowcount:
+                inserted += 1
+            else:
+                hour, brand, pattern, site, suffix, first_seen = observation
+                updated += db.execute("""
+                    UPDATE observations SET suffix = ?, first_seen = ?
+                    WHERE hour_utc = ? AND brand = ? AND pattern = ? AND site = ? AND first_seen > ?
+                """, (suffix, first_seen, hour, brand, pattern, site, first_seen)).rowcount
+        if metrics is not None:
+            db.execute("INSERT INTO batch_metrics VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (end, datetime.now(timezone.utc).isoformat(), end - first + 1,
+                        metrics["parsed_rows"], metrics["cleaned_sites"], matched, inserted, updated,
+                        round(time.monotonic() - metrics["started"], 2)))
+            db.execute("DELETE FROM batch_metrics WHERE end_tile NOT IN "
+                       "(SELECT end_tile FROM batch_metrics ORDER BY end_tile DESC LIMIT 36)")
         db.execute("""
             UPDATE progress SET next_tile = ?, processed_tiles = processed_tiles + ?,
                 data_through = CASE WHEN data_through IS NULL OR data_through < ?
@@ -97,10 +121,42 @@ def snapshot(db, min_sites, poll_seconds):
             "campaign_id": campaign_id(brand, pattern, hour), "brand": brand, "pattern": pattern,
             "date": hour[:10], "hour_utc": hour, "site_count": count, "suffix_count": suffixes,
             "first_seen": first, "last_seen": last, "sample_sites": [site for site, in examples],
+            "matched_sites": [site for site, in db.execute("""
+                SELECT site FROM observations WHERE hour_utc = ? AND brand = ? AND pattern = ?
+                ORDER BY site LIMIT 500
+            """, (hour, brand, pattern))],
         })
+    # Fetch individual sites even when their hourly pattern never reached the campaign threshold.
+    # Suppress duplicates only for groups included in the published campaign list.
+    published = json.dumps([[row["hour_utc"], row["brand"], row["pattern"]] for row in campaigns])
+    individual = db.execute("""
+        WITH published AS (
+            SELECT json_extract(value, '$[0]') AS hour_utc, json_extract(value, '$[1]') AS brand,
+                json_extract(value, '$[2]') AS pattern
+            FROM json_each(?)
+        ),
+        sites AS (
+            SELECT o.brand, o.site, MIN(o.first_seen) AS first_seen,
+                MAX(o.first_seen) AS last_seen, COUNT(DISTINCT o.hour_utc) AS observed_hours,
+                MIN(o.pattern) AS pattern, MAX(p.hour_utc IS NOT NULL) AS in_campaign
+            FROM observations AS o
+            LEFT JOIN published AS p USING (hour_utc, brand, pattern)
+            GROUP BY o.brand, o.site
+        )
+        SELECT brand, site, first_seen, last_seen, observed_hours, pattern
+        FROM sites WHERE in_campaign = 0
+        ORDER BY last_seen DESC, brand, site LIMIT ?
+    """, (published, DOMAIN_LIMIT + 1)).fetchall()
+    domains = [dict(brand=brand, domain=site, first_seen=first, last_seen=last,
+                    observed_hours=hours, pattern=pattern)
+               for brand, site, first, last, hours, pattern in individual[:DOMAIN_LIMIT]]
+    batch_query = db.execute("SELECT * FROM batch_metrics ORDER BY end_tile DESC LIMIT 36")
+    columns = [column[0] for column in batch_query.description]
+    batches = [dict(zip(columns, row)) for row in batch_query]
     return {"updated_at": datetime.now(timezone.utc).isoformat(), "data_through": data_through,
             "next_tile": cursor, "processed_tiles": processed, "poll_seconds": poll_seconds,
-            "campaigns": campaigns}
+            "campaigns": campaigns, "domains": domains, "domains_truncated": len(individual) > DOMAIN_LIMIT,
+            "pipeline_batches": batches}
 
 
 def available_tile_paths(spark, root, first, max_tiles):
@@ -154,20 +210,25 @@ def process_batch(spark, paths, watchlist, db, first, retain_hours):
     from spark_domains import build_domain_table
     from spark_parse import QualityCounters, parse_entries
 
+    started = time.monotonic()
     counters = QualityCounters(spark.sparkContext)
     tiles = spark.read.format("binaryFile").load(paths)
     entries = parse_entries(tiles, counters).persist(StorageLevel.MEMORY_AND_DISK)
     iso_utc = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+    sites = None
     try:
-        data_through = entries.select(F.date_format(F.max("log_time"), iso_utc)).first()[0]
-        if counters.broken_tiles.value or not data_through:
+        report = entries.agg(F.date_format(F.max("log_time"), iso_utc).alias("data_through"),
+                             F.count("*").alias("parsed_rows")).first()
+        if counters.broken_tiles.value or not report.data_through:
             raise RuntimeError("Unreadable tile batch; checkpoint is unchanged")
         certificates = entries.withColumn("date", F.to_date("log_time"))
         sites = (build_domain_table(certificates)
                  .where(F.col("site").isNotNull() & F.col("site_label").isNotNull())
                  .withColumn("hour_utc", F.date_trunc("hour", "log_time"))
                  .groupBy("date", "hour_utc", "site", "site_label", "registered_domain", "suffix")
-                 .agg(F.min("log_time").alias("first_seen")))
+                 .agg(F.min("log_time").alias("first_seen"))
+                 .persist(StorageLevel.MEMORY_AND_DISK))
+        cleaned_sites = sites.count()
         matches = match_brands(sites, watchlist)
         changes = (matches.withColumn("hour_utc", F.date_trunc("hour", "first_seen"))
                    .groupBy("hour_utc", "brand", "pattern", "site", "suffix")
@@ -175,8 +236,11 @@ def process_batch(spark, paths, watchlist, db, first, retain_hours):
                    .select(F.date_format("hour_utc", iso_utc), "brand", "pattern", "site", "suffix",
                            F.date_format("first_seen", iso_utc)))
         observations = (tuple(row) for row in changes.toLocalIterator())
-        commit_batch(db, first, first + len(paths) - 1, observations, data_through, retain_hours)
+        commit_batch(db, first, first + len(paths) - 1, observations, report.data_through, retain_hours,
+                     {"parsed_rows": report.parsed_rows, "cleaned_sites": cleaned_sites, "started": started})
     finally:
+        if sites is not None:
+            sites.unpersist()
         entries.unpersist()
 
 

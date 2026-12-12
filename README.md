@@ -6,22 +6,69 @@ Every public TLS certificate is published in a Certificate Transparency (CT) log
 
 Final project for NYU CS6513 Big Data, Fall 2026.
 
-## Open the dashboard
+## Open the analyst dashboard
 
-Open [dashboard/index.html](dashboard/index.html) in a browser. It works offline without installation.
-On Overview, enter an official domain such as `amazon.com` or paste an HTTPS URL and select
-**Find lookalikes**. The result shows the brand, the count of distinct suspected hostnames for
-that brand across the selected dataset, and up to five matching names. The bundled example runs
-the project matcher on seven synthetic observations. Amazon has three matches in that example.
-With a detection run loaded, the lookup defaults to that run and counts all its hostname–brand
-pairs, including those beyond the 5,000-row table preview.
+Build the React workspace from the repository root, then start the Python API with the
+private CertiSniff Cloud Storage feeds. The server uses the active `gcloud` account to read
+both snapshots.
 
-The overview charts daily certificate volume from the November 14–30 parsing report.
-Select an industry to filter the watchlist, open a brand for its aliases and official domains,
-or export the displayed data as CSV. The chart range also controls its CSV export.
+```bash
+npm --prefix dashboard/frontend ci
+npm --prefix dashboard/frontend run build
+python3 dashboard/server.py --cloud
+```
 
-To regenerate the snapshot from `docs/parsing_runs.md` and `reference/brand_watchlist.csv`, run
-`python3 dashboard/build.py` from the repository root.
+The API serves the compiled React app from `dashboard/frontend/dist`. With the API running,
+`npm --prefix dashboard/frontend run dev` starts the Vite development server and proxies
+`/api` to localhost port 8765. Set `CERTISNIFF_API` to use a different development API address.
+
+Open [the analyst dashboard](http://127.0.0.1:8765/). The **Alert inbox** starts on new
+live alerts. Open a campaign or individual domain to see why it was flagged, what evidence
+is available, and where related alerts fit.
+
+- **Investigate.** Start an investigation to move the alert to **Investigating**.
+  Open a campaign's matched hostname to inspect it individually, or follow a domain's
+  campaign links to see the cluster. Expand **Automated assessment and supporting queries**
+  for the model verdict and Spark results.
+- **Resolve.** Record suspicious activity, legitimate activity, or insufficient evidence
+  with a reason. **Resolved** retains the decision history and a saved copy of the alert
+  after the live feed moves on. Reopen an alert to return it to **Investigating**.
+- **Search and allowlist.** Search for an official domain, suspicious hostname, or brand
+  in **Domain search**. From domain evidence, allowlist an exact hostname for the selected
+  brand. The rule hides that match across the inbox and search, and removing it restores
+  visibility. Saved decisions and the detector's original campaign totals remain available.
+
+Allowlist rules, investigations, and decision history are stored in
+`data/dashboard/analyst.db` on the dashboard server. Use `--analyst-state` to select another file.
+
+The live worker publishes up to 500 recent stand-alone brand matches from the retained
+checkpoint alongside the campaign feed. It excludes a brand–hostname pair when it appears
+in a published campaign. An older feed can still supply campaigns, and the dashboard shows
+when stand-alone coverage is missing. The live stream uses the campaign detector's alias and
+character-substitution matching. Imported batch results also include the batch matcher's
+edit-distance findings.
+
+[The offline dashboard](dashboard/index.html) supports batch and example lookup, the
+November parsing report, and watchlist export. Regenerate it from
+`docs/parsing_runs.md` and `reference/brand_watchlist.csv` with `python3 dashboard/build.py`.
+To use local live snapshots in Triage, omit `--cloud` or set `--live-feed` and
+`--investigation-feed` to the files or Cloud Storage objects for your deployment.
+
+### Live pipeline
+
+**Live pipeline** reads recent Cloud Storage tile creation times and displays CT entries and
+compressed bytes uploaded in the last 15 minutes, with a rolling 30-minute chart. Each
+completed tile contains 256 entries. The dashboard probes the tile folders around the live
+detector checkpoint once per minute. With a different cloud deployment, set
+`--raw-tiles gs://YOUR_BUCKET/raw` and point `--live-feed` at its detector snapshot.
+
+The live detector stores per-batch certificate rows parsed, eligible deduplicated site rows,
+new matched observation rows, and existing observations updated. The rows are committed with
+the tile cursor and published after each completed batch. The dashboard checks for new
+telemetry every 15 seconds and shows the worker's completion time in UTC. The live cleaner processes intermediate
+site rows in Spark and writes matched observations to its checkpoint. Historical Parquet runs
+remain visible under **Data coverage**. Tile counts and batch timing remain available when a
+worker publishes the older snapshot format.
 
 ### Add a brand
 
@@ -31,7 +78,24 @@ dashboard. After saving, **Download full watchlist** exports the entire list, in
 entry. To use that CSV in the pipeline, pass the same file as `--watchlist` to both
 `processing/spark_detect.py` and `dashboard/build.py` when generating the next run.
 
-### Load detection findings
+### Show all three components in the demo
+
+- **Live pipeline** shows the certificate stream and the cleaning worker’s published metrics.
+- **Alert inbox** shows the live campaign detector’s results and investigations.
+- **Domain search** shows Akarsh’s domain matches alongside the campaign and observation results. Search by monitored brand, official hostname, or suspected hostname. The batch panel identifies the run, and opening a match shows the original alias, token, and rule. The allowlist applies to both panels.
+
+Use the original Spark result in Cloud Storage to build the demo’s local search index. PyArrow from `requirements-dev.txt` is needed only for building the index. The dashboard serves it with Python’s built-in SQLite support.
+
+```bash
+gcloud storage cp --recursive \
+    gs://certisniff-7f3c9a2e8b614d05/results/lookalikes/certisniff-20261210-235718 data/results/
+python3 dashboard/domain_findings.py --input data/results/certisniff-20261210-235718
+python3 dashboard/server.py --cloud
+```
+
+The index contains the full batch run and supports paginated search. Use `--domain-findings` to serve an alternate index. Live campaigns refresh independently of the batch results.
+
+### Generate a new domain detection run
 
 After the domain job has written its Parquet table, run the supplied detector with the repository
 watchlist. Use a fresh output directory for each window. For local Spark setup see the Java and
@@ -41,15 +105,12 @@ Python requirements below.
 spark-submit --py-files processing/spark_common.py,processing/domain_detection.py processing/spark_detect.py \
     --input data/domains --output data/results/lookalikes \
     --watchlist reference/brand_watchlist.csv --start-date 2026-11-14 --end-date 2026-12-01
-python3 dashboard/build.py --findings data/results/lookalikes
+python3 dashboard/domain_findings.py --input data/results/lookalikes
 ```
 
-Refresh the dashboard and open Findings. The builder uses PyArrow from
-`requirements-dev.txt` for Parquet input. For a cloud run, download the result folder first.
-The dashboard includes up to 5,000 hostname–brand matches and reports the full result count.
-Search or filter the included rows and open a hostname to inspect its alias, matching rule,
-context signal and first observation. The detector uses certificate names and spelling
-similarity to produce candidates for review. The bundled snapshot contains no detection output.
+For the separate offline dashboard, run `python3 dashboard/build.py --findings data/results/lookalikes`.
+That export includes up to 5,000 match rows and reports the full counts by brand. The detector
+uses certificate names and spelling similarity to produce candidates for review.
 
 ## Pipeline
 
@@ -378,12 +439,12 @@ seconds. It shows the historical run, incoming campaigns, and saved verdicts
 without sending browser requests to Groq or reading Parquet from the browser.
 The Python server binds to the local loopback address by default.
 
-Import a downloaded Dataproc results ZIP once using the local Spark setup, then
-start the dashboard:
+To add historical campaign context, import a downloaded Dataproc results ZIP using the
+local Spark setup, then start the dashboard:
 
 ```bash
 python dashboard/import_results.py ~/Downloads/campaigns-20261210T033518Z.zip
-python3 dashboard/server.py
+python3 dashboard/server.py --cloud
 ```
 
 Open [the local dashboard](http://127.0.0.1:8765/). The importer saves the
@@ -545,8 +606,7 @@ append `--once --max-tiles 5`. Remove those flags for a continuous run.
 On the Mac, point the dashboard at the published snapshot:
 
 ```bash
-python3 dashboard/server.py \
-  --live-feed gs://certisniff-7f3c9a2e8b614d05/results/dashboard/live.json
+python3 dashboard/server.py --cloud
 ```
 
 New campaigns enter the dashboard as pending review. To review one, make a

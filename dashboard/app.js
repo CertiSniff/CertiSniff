@@ -2,6 +2,8 @@
 
 const $ = (selector) => document.querySelector(selector);
 const { daily, runs, findings } = snapshot;
+const hosted = location.pathname === "/intel/" && location.protocol !== "file:";
+const linkedBrand = new URLSearchParams(location.search).get("brand");
 const brands = [];
 const buckets = Object.create(null);
 const officialDomains = new Map();
@@ -42,7 +44,7 @@ const icon = (key) =>
   '"/></svg>';
 const pages = {
   overview: [
-    "Overview",
+    "Domain lookup",
     "Monitoring overview",
     "November 14–30, 2026 · Certificate Transparency",
   ],
@@ -64,11 +66,15 @@ const pages = {
 };
 let current, exportRows, catalogPage, filtered, selectedBucket, query;
 const pageSize = 20;
-$("nav").innerHTML = Object.entries(pages)
-  .map(
-    ([key, [label]]) => '<a href="#' + key + '">' + icon(key) + label + "</a>",
-  )
-  .join("");
+$("nav").innerHTML = (hosted ? '<a class="nav-link" href="/">Triage</a><a class="nav-link" href="/#allowlist">Allowlist</a>' : "") +
+  Object.entries(pages)
+    .filter(([key]) => !hosted || key !== "overview")
+    .map(([key, [label]]) => {
+      const href = hosted && key === "findings" ? "/?view=search" : "#" + key;
+      return '<a class="nav-link" href="' + href + '">' + (hosted && key === "findings" ? "Domain search" : label) + "</a>";
+    })
+    .join("");
+if (hosted) $("#workspace-home").href = "/";
 $("#export").innerHTML = icon("download") + "Export CSV";
 
 function metric(label, value, caption, symbol) {
@@ -260,7 +266,7 @@ function overview() {
   $("#lookup-form").onsubmit = renderLookup;
   $("#lookup-source").onchange = renderLookup;
   $("#domain-input").oninput = () => {
-    $("#lookup-result").textContent = "";
+      $("#lookup-result").textContent = "";
   };
   $("#range").onchange = drawChart;
   drawChart();
@@ -501,6 +507,7 @@ function catalog() {
     .sort()
     .forEach((k) => $("#bucket").add(new Option(readable(k), k)));
   $("#bucket").value = selectedBucket;
+  if (isBrands && linkedBrand) $("#query").value = linkedBrand;
   function filter() {
     query = $("#query").value.trim().toLowerCase();
     filtered = rows.filter(
@@ -575,7 +582,18 @@ function renderRecords() {
   $("#export").disabled = !filtered.length;
 }
 function route() {
-  let [key, industry] = location.hash.slice(1).split("/");
+  const [key, industry] = location.hash.slice(1).split("/");
+  if (hosted && key === "watchlist") {
+    const params = new URLSearchParams({view: "watchlist"});
+    if (linkedBrand) params.set("brand", linkedBrand);
+    if (industry) params.set("industry", industry);
+    location.replace("/?" + params);
+    return;
+  }
+  if (hosted && (!key || (key === "overview" && industry !== "example"))) {
+    location.replace("/");
+    return;
+  }
   current = Object.hasOwn(pages, key) ? key : "overview";
   selectedBucket = Object.hasOwn(buckets, industry) ? industry : "";
   const [label, title, subtitle] = pages[current];

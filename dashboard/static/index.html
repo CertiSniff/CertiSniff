@@ -3,82 +3,298 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b111a">
-  <title>CertiSniff · Campaign Monitor</title>
+  <meta name="theme-color" content="#eaf5f3">
+  <title>CertiSniff / Operations</title>
+  <link rel="stylesheet" href="/workspace.css">
   <link rel="stylesheet" href="/styles.css">
+  <script defer src="/intel/data.js"></script>
+  <script defer src="/triage.js"></script>
+  <script defer src="/workspace-pages.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <aside class="rail">
-    <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"><i></i></span><span>CertiSniff<small>CT intelligence</small></span></a>
-    <nav aria-label="Dashboard">
-      <a class="nav-link active" href="#overview"><span aria-hidden="true">▥</span> Overview</a>
-      <a class="nav-link" href="#campaigns"><span aria-hidden="true">◎</span> Campaigns</a>
-      <a class="nav-link" href="#pipeline"><span aria-hidden="true">⤷</span> Data pipeline</a>
-    </nav>
-    <div class="rail-bottom"><span class="rail-dot"></span> NYU Dataproc snapshot</div>
-  </aside>
-  <main id="overview">
-    <header class="topbar">
-      <div>Workspace <span class="slash">/</span> <strong>Campaign monitor</strong></div>
-      <div id="feed-status" class="feed pending" role="status"><span></span> Connecting</div>
-    </header>
-    <div class="content">
-      <section class="intro" aria-labelledby="heading">
-        <div>
-          <div class="eyebrow"><span></span> CERTIFICATE TRANSPARENCY</div>
-          <h1 id="heading">Campaign monitor</h1>
-          <p>Track bursts of lookalike domains and inspect the evidence behind each verdict.</p>
-        </div>
-        <div class="window"><span>Historical run · UTC</span><strong id="run-date">—</strong><small id="feed-caption">Loading campaign data</small></div>
-      </section>
-      <section class="stats" aria-label="Historical run metrics">
-        <article class="stat"><div class="stat-label">Domain rows scanned</div><strong id="stat-rows">—</strong><small id="stat-time">Dataproc batch</small></article>
-        <article class="stat"><div class="stat-label">Unique target-day sites</div><strong id="stat-sites">—</strong><small id="stat-matches">Lookalike rule matches</small></article>
-        <article class="stat"><div class="stat-label">Candidate campaigns</div><strong id="stat-campaigns">—</strong><small id="stat-brands">Across monitored brands</small></article>
-        <article class="stat"><div class="stat-label">AI-reviewed campaigns</div><strong id="stat-reviewed">—</strong><small id="stat-calls">Groq calls</small></article>
-      </section>
+  <header class="product-header">
+    <div class="product-nav">
+      <a class="workspace-logo" href="/"><span class="brand-mark" aria-hidden="true"></span>CertiSniff</a>
+      <nav aria-label="Workspace">
+        <a href="/" id="nav-overview">Overview</a>
+        <a href="/?view=inbox" id="nav-inbox">Alert inbox</a>
+        <a href="/?view=search" id="nav-search">Domain search</a>
+        <a href="/?view=pipeline" id="nav-pipeline">Live pipeline</a>
+        <details class="manage-menu" id="manage-menu">
+          <summary>Manage</summary>
+          <div class="manage-links">
+            <a href="/?view=watchlist" id="nav-watchlist">Brand watchlist</a>
+            <button id="show-allowlist" type="button">Allowlist</button>
+            <a href="/?view=data" id="nav-data">Data coverage</a>
+          </div>
+        </details>
+      </nav>
+      <span id="feed-status" class="feed" role="status"><span></span>Connecting</span>
+    </div>
+  </header>
+  <main class="shell content" id="overview">
+    <section id="operations-home" hidden aria-labelledby="operations-title">
+      <header class="intro page-intro">
+        <div><h1 id="operations-title">Operations overview</h1><p>Certificate-based brand detections and the work waiting for review.</p></div>
+        <a href="/?view=search" class="primary-button">Look up a domain</a>
+      </header>
 
-      <section class="workspace" id="campaigns" aria-labelledby="campaign-heading">
-        <div class="list-panel panel">
-          <header class="panel-header">
-            <div><h2 id="campaign-heading">Campaigns</h2><p id="list-subtitle">Loading shortlist</p></div>
-            <button type="button" class="text-button" id="reset-filters" hidden>Clear filters</button>
-          </header>
-          <div class="filters">
-            <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" aria-label="Search campaigns" placeholder="Search brand or pattern"></label>
-            <select id="source" aria-label="Filter by source">
-              <option value="all">All sources</option>
-              <option value="historical">Dataproc run</option>
-              <option value="live">Live feed</option>
-            </select>
-            <select id="review-status" aria-label="Filter by review status">
-              <option value="all">All statuses</option>
-              <option value="reviewed">Reviewed</option>
-              <option value="pending">Pending review</option>
-              <option value="candidate">Candidate</option>
-            </select>
+      <div class="overview-top">
+        <figure class="detection-pulse" aria-labelledby="detection-pulse-title">
+          <div class="pulse-heading">
+            <figcaption id="detection-pulse-title">Detection activity</figcaption>
+            <span id="pulse-window">Last 12 hours · UTC</span>
           </div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th scope="col">Campaign</th><th scope="col" title="Distinct sites">Sites</th><th scope="col">First seen <span>UTC</span></th><th scope="col">Status</th></tr></thead>
-              <tbody id="campaign-rows"></tbody>
-            </table>
+          <div class="pulse-value">
+            <strong id="pulse-total">—</strong><span id="pulse-label">campaigns in view</span>
           </div>
-          <div id="empty" class="empty" hidden></div>
-          <footer class="pagination"><span id="page-label"></span><div><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div></footer>
-        </div>
-        <section class="detail panel" id="detail" aria-label="Selected campaign">
-          <div class="empty">Select a campaign to inspect its evidence.</div>
+          <div id="pulse-chart" class="pulse-chart" aria-label="Published campaigns by first observation"></div>
+          <p id="pulse-empty" hidden>Waiting for a recent campaign snapshot.</p>
+        </figure>
+        <section class="panel overview-queue" aria-labelledby="overview-queue-title">
+          <header><h2 id="overview-queue-title">Triage queue</h2><a class="detail-link" href="/?view=inbox">Open inbox <span aria-hidden="true">↗</span></a></header>
+          <a class="queue-tile" href="/?view=inbox"><span class="tile-mark new" aria-hidden="true"></span><span>New alerts</span><strong id="overview-new">—</strong><span class="tile-arrow" aria-hidden="true">→</span></a>
+          <a class="queue-tile" href="/?view=inbox&amp;status=investigating"><span class="tile-mark investigating" aria-hidden="true"></span><span>Investigating</span><strong id="overview-investigating">—</strong><span class="tile-arrow" aria-hidden="true">→</span></a>
+          <a class="queue-tile" href="/?view=inbox&amp;status=resolved"><span class="tile-mark resolved" aria-hidden="true"></span><span>Resolved</span><strong id="overview-resolved">—</strong><span class="tile-arrow" aria-hidden="true">→</span></a>
         </section>
-      </section>
+      </div>
 
-      <section class="panel pipeline" id="pipeline" aria-labelledby="pipeline-heading">
-        <header class="panel-header"><div><h2 id="pipeline-heading">Data pipeline</h2><p id="pipeline-caption">Reduction across the historical run</p></div></header>
-        <div class="pipeline-stages" id="pipeline-stages"></div>
-        <footer id="pipeline-foot"></footer>
+      <div class="overview-bottom">
+        <section class="panel recent-alerts" aria-labelledby="recent-alerts-title">
+          <header><h2 id="recent-alerts-title">Recent detections</h2><a class="detail-link" href="/?view=inbox">All alerts <span aria-hidden="true">↗</span></a></header>
+          <div id="recent-alert-rows" class="recent-alert-rows"></div>
+          <p id="recent-alert-empty" class="empty" hidden>No live detections are available.</p>
+        </section>
+        <section class="panel overview-ingestion" aria-labelledby="overview-ingestion-title">
+          <header><h2 id="overview-ingestion-title">Certificate ingestion</h2><a class="detail-link" href="/?view=pipeline">Live pipeline <span aria-hidden="true">↗</span></a></header>
+          <strong id="overview-ingest-total">—</strong>
+          <p>entries uploaded in the last 15 minutes</p>
+          <div id="overview-ingest-bars" class="overview-ingest-bars" aria-label="CT entries uploaded in five-minute intervals"></div>
+          <p id="overview-ingest-caption" class="ingestion-caption" role="status">Connecting to Cloud Storage…</p>
+        </section>
+      </div>
+    </section>
+
+    <div id="queue-view">
+      <header class="intro page-intro">
+        <div><h1 id="view-title">Alert inbox</h1><p id="view-description">Review domains and campaigns that may impersonate a monitored brand.</p></div>
+        <a href="/?view=search" class="primary-button" id="search-shortcut">Look up a domain</a>
+      </header>
+
+      <div class="inbox-tabs" role="group" aria-label="Alert status" id="workflow-tabs">
+        <button type="button" data-state="new" aria-pressed="true"><strong>New</strong><span id="count-new">&ndash;</span></button>
+        <button type="button" data-state="investigating" aria-pressed="false"><strong>Investigating</strong><span id="count-investigating">&ndash;</span></button>
+        <button type="button" data-state="resolved" aria-pressed="false"><strong>Resolved</strong><span id="count-resolved">&ndash;</span></button>
+      </div>
+
+      <form id="lookup-form" class="lookup-box" role="search" hidden>
+        <label for="search">Domain, URL, or brand</label>
+        <div class="lookup-field">
+          <input id="search" type="search" placeholder="e.g. amazon.com or Amazon" autocapitalize="off" spellcheck="false">
+          <button type="submit" class="primary-button">Search</button>
+        </div>
+        <p id="lookup-message" role="status" hidden></p>
+      </form>
+
+      <section class="list-panel panel" id="campaigns" aria-labelledby="campaign-heading">
+        <header class="panel-header">
+          <div><h2 id="campaign-heading">New alerts</h2><p id="list-subtitle">Loading alerts…</p></div>
+          <button type="button" class="text-button" id="reset-filters" hidden>Reset filters</button>
+        </header>
+        <div class="filters">
+          <label>Alert type<select id="kind" aria-label="Alert type">
+            <option value="all">All types</option><option value="campaign">Campaigns</option><option value="domain">Individual domains</option>
+          </select></label>
+          <label>Source<select id="source" aria-label="Source">
+            <option value="live">Live feed</option><option value="all">All sources</option><option value="historical">Historical runs</option>
+          </select></label>
+          <label>Sort by<select id="sort" aria-label="Sort by">
+            <option value="priority">Review priority</option><option value="recent">Latest activity</option>
+          </select></label>
+        </div>
+        <p class="source-note" id="domain-coverage" hidden></p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Alert</th><th scope="col">Brand</th><th scope="col">Signal</th><th scope="col">Domains</th><th scope="col">Last seen <span>UTC</span></th></tr></thead>
+            <tbody id="campaign-rows"></tbody>
+          </table>
+        </div>
+        <div id="empty" class="empty" hidden></div>
+        <footer class="pagination"><span id="page-label"></span><div><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div></footer>
       </section>
     </div>
+
+    <section class="case-view" id="case-view" aria-label="Investigation evidence" hidden>
+      <div class="case-navigation"><button id="case-back" type="button" class="text-button">← Back to inbox</button></div>
+      <div class="case-grid">
+        <section class="detail panel" id="detail" aria-label="Alert evidence"></section>
+        <aside id="case-actions" class="case-actions" aria-label="Analyst decision"></aside>
+      </div>
+    </section>
+    <p id="decision-message" role="status"></p>
+
+    <section id="watchlist-view" hidden aria-labelledby="watchlist-title">
+      <header class="intro page-intro">
+        <div><h1 id="watchlist-title">Brand watchlist</h1><p>Manage brand names, official domains, and the aliases used to find lookalikes.</p></div>
+        <div class="page-actions"><button id="export-brands" type="button">Export CSV</button><button id="add-brand" type="button" class="primary-button">Add brand</button></div>
+      </header>
+      <section class="panel watch-panel" aria-label="Monitored brands">
+        <header class="panel-header"><div><h2>Brands</h2><p id="brand-count"></p></div></header>
+        <div class="filters watch-filters">
+          <label>Search watchlist<input id="brand-search" type="search" placeholder="Brand, domain, or alias"></label>
+          <label>Industry<select id="brand-industry"></select></label>
+        </div>
+        <div class="table-scroll">
+          <table><thead><tr><th scope="col">Brand</th><th scope="col">Industry</th><th scope="col">Official domain</th><th scope="col">Aliases</th></tr></thead>
+          <tbody id="brand-rows"></tbody></table>
+        </div>
+        <p class="empty" id="brand-empty" hidden>No brands match your filters.</p>
+        <footer class="pagination"><span id="brand-page"></span><div><button id="brand-prev" type="button">Previous</button><button id="brand-next" type="button">Next</button></div></footer>
+      </section>
+    </section>
+
+    <section id="pipeline-view" hidden aria-labelledby="pipeline-title">
+      <header class="intro page-intro">
+        <div><h1 id="pipeline-title">Live pipeline</h1><p>Follow certificate logs from raw upload through cleaning and writes.</p></div>
+        <span id="pipeline-refresh" class="refresh-label" role="status">Connecting to metrics</span>
+      </header>
+
+      <section class="pipeline-highlight" aria-labelledby="ingest-title">
+        <div class="pipeline-hero-info">
+          <h2 id="ingest-title">Incoming certificate logs</h2>
+          <strong id="ingest-total">&ndash;</strong>
+          <span>entries uploaded in the last 15 minutes</span>
+          <small id="ingest-note">Waiting for Cloud Storage metrics</small>
+        </div>
+        <figure class="upload-chart" aria-labelledby="upload-caption">
+          <figcaption id="upload-caption">Raw uploads <span>Last 30 minutes / UTC</span></figcaption>
+          <div id="upload-bars" class="upload-bars"></div>
+        </figure>
+      </section>
+
+      <section class="pipeline-flow" aria-label="Pipeline stages">
+        <article class="panel stage-card"><header><h2>1. Ingest</h2><span id="ingest-status" class="metric-state">Connecting</span></header>
+          <dl><div><dt>Tile uploads / 15 min</dt><dd id="ingest-tiles">&ndash;</dd></div>
+          <div><dt>Compressed data / 15 min</dt><dd id="ingest-bytes">&ndash;</dd></div>
+          <div><dt>Last raw upload</dt><dd id="ingest-last">&ndash;</dd></div></dl>
+        </article>
+        <article class="panel stage-card"><header><h2>2. Parse &amp; clean</h2><span id="clean-status" class="metric-state">Connecting</span></header>
+          <dl><div><dt>Tiles in last batch</dt><dd id="clean-tiles">&ndash;</dd></div>
+          <div><dt>Certificate rows parsed</dt><dd id="clean-parsed">&ndash;</dd></div>
+          <div><dt>Cleaned site rows</dt><dd id="clean-site-rows">&ndash;</dd></div></dl>
+        </article>
+        <article class="panel stage-card"><header><h2>3. Write observations</h2><span id="write-status" class="metric-state">Connecting</span></header>
+          <dl><div><dt>New matched rows / last batch</dt><dd id="write-new">&ndash;</dd></div>
+          <div><dt>Existing rows updated / last batch</dt><dd id="write-updated">&ndash;</dd></div>
+          <div><dt>Tiles committed to date</dt><dd id="write-tiles">&ndash;</dd></div></dl>
+        </article>
+      </section>
+
+      <section class="panel activity-table" aria-labelledby="batch-title">
+        <header class="panel-header"><div><h2 id="batch-title">Cleaning activity</h2><p>Completed batches from the live detector checkpoint</p></div>
+          <span class="metric-state" id="batch-duration">&ndash;</span></header>
+        <div class="table-scroll">
+          <table><thead><tr><th scope="col">Completed UTC</th><th scope="col">Tiles</th><th scope="col">Certificate rows</th><th scope="col">Cleaned site rows</th><th scope="col">New observations</th><th scope="col">Duration</th></tr></thead>
+          <tbody id="batch-rows"></tbody></table>
+        </div>
+        <p id="batch-empty" class="empty">Waiting for detector metrics.</p>
+      </section>
+    </section>
+
+    <section id="coverage" class="coverage" hidden aria-labelledby="coverage-title">
+      <header class="intro page-intro"><div><h1 id="coverage-title">Data coverage</h1><p>Sources behind the alerts and how current they are.</p></div></header>
+      <div class="panel coverage-sources"><h2>Certificate Transparency</h2><p class="coverage-cursor">Certificate data through <strong id="feed-caption">Connecting</strong></p><p id="coverage-description">Connecting to the detector…</p><a href="/intel/#runs" class="detail-link">View historical parsing runs</a></div>
+    <section class="stats" aria-label="Live campaign metrics">
+      <article class="stat"><div class="stat-label">Live candidates</div><strong id="stat-campaigns">&ndash;</strong><small id="stat-brands">Brands in the live feed</small></article>
+      <article class="stat stat-emphasis"><div class="stat-label">Completed live reviews</div><strong id="stat-reviewed">&ndash;</strong><small id="stat-reviewed-note">Gemini investigations</small></article>
+      <article class="stat"><div class="stat-label">Awaiting a verdict</div><strong id="stat-pending">&ndash;</strong><small id="stat-pending-note">Live investigation queue</small></article>
+      <article class="stat"><div class="stat-label">CT tiles processed</div><strong id="stat-tiles">&ndash;</strong><small>Current live checkpoint</small></article>
+    </section>
+
+    <section class="operations" aria-label="Live activity">
+      <article class="panel activity">
+        <header class="panel-header">
+          <div><h2>Campaigns by hour</h2><p>Live candidates by first observation</p></div>
+          <span class="utc-label">12 hours / UTC</span>
+        </header>
+        <div class="chart" id="activity-chart" aria-label="Live candidates in the last 12 hours">
+          <div class="chart-scale" aria-hidden="true"><span id="chart-peak">&ndash;</span><span>0</span></div>
+          <div class="chart-body">
+            <div class="chart-bars" id="chart-bars" role="list"></div>
+            <div class="chart-labels" id="chart-labels" aria-hidden="true"></div>
+          </div>
+        </div>
+        <p id="chart-empty" class="empty" hidden>Hourly activity will appear when the live feed has observations.</p>
+      </article>
+      <aside class="panel queue" aria-labelledby="queue-heading">
+        <header class="panel-header"><div><h2 id="queue-heading">Investigation queue</h2><p id="queue-model">Gemini Flash-Lite</p></div></header>
+        <dl class="queue-counts">
+          <div><dt><span class="queue-dot dot-queued"></span>Queued</dt><dd id="queue-ready">&ndash;</dd></div>
+          <div><dt><span class="queue-dot dot-spark"></span>Waiting for Spark</dt><dd id="queue-spark">&ndash;</dd></div>
+          <div><dt><span class="queue-dot dot-model"></span>Waiting for Gemini</dt><dd id="queue-wait-model">&ndash;</dd></div>
+        </dl>
+        <p class="queue-note" id="queue-notice" hidden></p>
+      </aside>
+    </section>
+
+    <section class="panel pipeline" id="pipeline" hidden aria-labelledby="pipeline-heading">
+      <header class="panel-header"><div><h2 id="pipeline-heading">Historical Spark run</h2><p id="pipeline-caption">NYU Dataproc</p></div></header>
+      <div class="pipeline-stages" id="pipeline-stages"></div>
+      <footer id="pipeline-foot"></footer>
+    </section>
+    </section>
   </main>
+
+  <dialog id="brand-dialog" aria-labelledby="brand-dialog-title">
+    <header class="dialog-header"><div><h2 id="brand-dialog-title">Brand details</h2><p id="brand-dialog-subtitle"></p></div>
+      <button type="button" id="close-brand" aria-label="Close brand details">Close</button></header>
+    <div id="brand-detail"></div>
+    <form id="brand-editor" class="decision-form" hidden>
+      <label>Brand name<input name="brand" required maxlength="120"></label>
+      <label>Industry<input name="industry" list="brand-industries" required maxlength="80"></label>
+      <datalist id="brand-industries"></datalist>
+      <label>Official domains<input name="domains" required placeholder="acme.com; acme.co.uk"></label>
+      <label>Matching aliases<input name="aliases" required placeholder="acme; acmetravel"></label>
+      <p class="brand-help">Separate multiple domains or aliases with semicolons. Export your changes to use them in a detection run.</p>
+      <label class="check-label"><input type="checkbox" name="context">Require a context word</label>
+      <p id="brand-error" role="status"></p>
+      <button class="primary-button" type="submit">Save brand</button>
+    </form>
+  </dialog>
+
+  <dialog id="outcome-dialog" aria-labelledby="outcome-heading">
+    <header class="dialog-header"><div><h2 id="outcome-heading">Resolve alert</h2><p id="outcome-target"></p></div>
+      <button id="close-outcome" type="button" aria-label="Cancel resolution">Cancel</button></header>
+    <form id="outcome-form" class="decision-form">
+      <label>Outcome<select id="outcome" required>
+        <option value="">Choose an outcome</option>
+        <option value="suspicious">Suspicious activity</option>
+        <option value="legitimate">Legitimate activity</option>
+        <option value="inconclusive">Insufficient evidence</option>
+      </select></label>
+      <label>Reason<textarea id="outcome-note" rows="4" maxlength="1200" required placeholder="Describe what you checked and why you chose this outcome."></textarea></label>
+      <p id="outcome-error" role="status"></p>
+      <button class="primary-button" type="submit">Save resolution</button>
+    </form>
+  </dialog>
+
+  <dialog id="allowlist-dialog" aria-labelledby="allowlist-heading">
+    <header class="dialog-header">
+      <div><h2 id="allowlist-heading">Allowlist</h2><p>Hide an exact hostname for one brand across triage and lookup.</p></div>
+      <button id="close-allowlist" type="button" aria-label="Close allowlist">Close</button>
+    </header>
+    <form id="allowlist-form">
+      <div class="rule-fields">
+        <label>Brand<input id="allow-brand" list="monitored-brands" maxlength="120" required></label>
+        <datalist id="monitored-brands"></datalist>
+        <label>Exact hostname<input id="allow-domain" maxlength="253" placeholder="example.com" required></label>
+      </div>
+      <label>Reason<input id="allow-reason" maxlength="300" placeholder="How you know this domain is legitimate" required></label>
+      <button type="submit">Add to allowlist</button>
+    </form>
+    <p id="allowlist-message" role="status"></p>
+    <div id="allowlist-rules"></div>
+  </dialog>
 </body>
 </html>

@@ -16,8 +16,6 @@
   --chart-line: #2858eb;
   --chart-fill: #70a4ff;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  --rail: clamp(172px, 15vw, 212px);
-  --gutter: clamp(22px, 3.6vw, 64px);
 }
 * {
   box-sizing: border-box;
@@ -86,92 +84,6 @@ h2 {
   stroke-linejoin: round;
 }
 
-header {
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: var(--rail);
-  background: #f0f4fc;
-  border-right: 1px solid var(--line);
-}
-.bar {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  padding: 32px 14px 22px;
-}
-.logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  align-self: flex-start;
-  margin-inline: 10px;
-  font-size: 22px;
-  font-weight: 680;
-  letter-spacing: -1.2px;
-}
-.mark {
-  width: 31px;
-  height: 31px;
-  flex: none;
-  position: relative;
-  border-radius: 9px;
-  background: var(--accent);
-}
-.mark i,
-.mark i::before {
-  position: absolute;
-  inset: 6px;
-  border: 1.5px solid #ffffff;
-  border-radius: 50%;
-}
-.mark i::before {
-  content: "";
-  inset: 3px;
-}
-.mark::after {
-  content: "";
-  position: absolute;
-  width: 13px;
-  height: 2px;
-  background: #ffffff;
-  top: 10px;
-  left: 13px;
-  transform: rotate(-45deg);
-}
-nav {
-  display: grid;
-  gap: 5px;
-  margin-top: 46px;
-}
-nav a {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 14px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 550;
-  color: #485a73;
-}
-nav a:hover {
-  background: #e5ecfa;
-}
-nav a[aria-current] {
-  color: var(--accent);
-  background: #dbe6ff;
-  font-weight: 650;
-}
-.source {
-  display: flex;
-  gap: 9px;
-  align-items: baseline;
-  margin: auto 8px 0;
-  border-top: 1px solid #d6dfef;
-  padding-top: 17px;
-  font-size: 12px;
-  font-weight: 580;
-}
-.source i,
 .status::before {
   content: "";
   width: 6px;
@@ -180,20 +92,12 @@ nav a[aria-current] {
   border-radius: 50%;
   flex: none;
 }
-.source small {
-  display: block;
-  font: 10px var(--mono);
-  margin-top: 5px;
-  color: var(--muted);
-}
 .workspace {
-  margin-left: var(--rail);
-  padding: 0 var(--gutter);
-  min-height: 100vh;
-  min-height: 100dvh;
+  min-height: calc(100dvh - 63px);
   display: flex;
   flex-direction: column;
 }
+
 main,
 footer {
   width: 100%;
@@ -775,13 +679,6 @@ footer {
 }
 
 @media (max-width: 1080px) {
-  :root {
-    --rail: 162px;
-    --gutter: 22px;
-  }
-  .bar {
-    padding-inline: 9px;
-  }
   #lookup-form {
     width: 70%;
   }
@@ -791,63 +688,7 @@ footer {
     width: 39%;
   }
 }
-@media (max-width: 900px) {
-  header {
-    position: static;
-    width: auto;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .bar {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    padding: 12px var(--gutter);
-    gap: 20px;
-  }
-  .logo {
-    margin: 0;
-    align-self: center;
-  }
-  nav {
-    display: flex;
-    gap: 2px;
-    margin: 0;
-  }
-  nav a {
-    padding: 9px;
-    gap: 6px;
-  }
-  .source {
-    margin: 0 0 0 auto;
-    padding: 0;
-    border: 0;
-  }
-  .source small {
-    display: none;
-  }
-  .workspace {
-    margin-left: 0;
-    min-height: calc(100dvh - 64px);
-  }
-}
 @media (max-width: 700px) {
-  :root {
-    --gutter: 16px;
-  }
-  .bar {
-    flex-wrap: wrap;
-    gap: 11px;
-    padding-bottom: 7px;
-  }
-  nav {
-    order: 2;
-    width: 100%;
-    justify-content: space-between;
-  }
-  nav a {
-    font-size: 12px;
-  }
   .intro {
     padding: 24px 0 18px;
   }
@@ -891,14 +732,6 @@ footer {
   }
 }
 @media (max-width: 430px) {
-  nav a {
-    flex: 1;
-    justify-content: center;
-    padding: 8px 3px;
-  }
-  nav .icon {
-    display: none;
-  }
   .intro {
     flex-wrap: wrap;
   }
