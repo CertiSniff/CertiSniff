@@ -29,6 +29,23 @@ HAS_SPARK = all(importlib.util.find_spec(package)
 
 
 class DashboardLiveTests(unittest.TestCase):
+    def test_dashboard_includes_all_retained_candidates_outside_review_window(self):
+        with TemporaryDirectory() as temp:
+            with closing(open_state(Path(temp) / "progress.db", 30)) as db:
+                observations = [
+                    (HOUR, "PayPal", f"{{brand}}-{pattern:03}", f"example-{site}.net", "net", TIME)
+                    for pattern in range(101) for site in range(5)
+                ]
+                commit_batch(db, 30, 30, observations, TIME, 48)
+                live = snapshot(db, 5, 60)
+            self.assertEqual(len(live["campaigns"]), 100)
+            self.assertEqual(len(live["additional_campaigns"]), 1)
+            self.assertEqual(live["campaign_count"], 101)
+            result = build_dashboard({"run_id": None, "metrics": {}, "campaigns": []}, live, False, {})
+            self.assertEqual(len(result["campaigns"]), 101)
+            self.assertEqual(result["live"]["campaign_count"], 101)
+            self.assertEqual(sum(row["in_review_window"] for row in result["campaigns"]), 100)
+
     @unittest.skipUnless(importlib.util.find_spec("pyarrow"), "requires PyArrow for the batch index")
     def test_batch_search_uses_original_finding_and_excludes_allowlisted_matches(self):
         from datetime import datetime

@@ -116,6 +116,10 @@ export function Overview({dashboard, campaigns, alerts, telemetry}: {
       <section className="panel triage-panel">
         <PanelHeading title="Triage queue"><DetailLink href="/?view=inbox">Inbox</DetailLink></PanelHeading>
         <div className="triage-rows">
+          <a href="/?view=inbox&status=all&type=campaign&source=live&sort=recent">
+            <span>{dashboard.live.campaign_count == null ? "Published live campaigns" : "Total retained live campaigns"}</span>
+            <strong>{formatNumber(dashboard.live.campaign_count ?? current.length)}</strong>
+          </a>
           {statuses.map(({key, title}) => <a key={key} href={"/?view=inbox&status=" + key}>
             <span>{title}</span><strong>{formatNumber(alerts.filter((row) => row.decision.state === key && (key !== "new" || row.source === "live")).length)}</strong>
           </a>)}

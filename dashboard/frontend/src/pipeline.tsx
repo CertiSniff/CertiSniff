@@ -77,7 +77,9 @@ export function Coverage({dashboard, catalog}: {dashboard: Dashboard; catalog?: 
       <section className="panel evidence-panel"><PanelHeading title="Live feed"/>
         <dl className="brand-details"><dt>Observed through (UTC)</dt><dd>{timeLabel(dashboard.live.data_through, true)}</dd>
           <dt>Individual domain alerts</dt><dd>{dashboard.domain_feed.published ? "Published" : "Awaiting updated worker"}</dd>
-          <dt>Campaign detections</dt><dd>{formatNumber(dashboard.campaigns.filter((row) => row.source === "live").length)} currently published</dd>
+          <dt>Campaign detections</dt><dd>{formatNumber(dashboard.live.campaign_count ??
+            dashboard.campaigns.filter((row) => row.source === "live").length)}
+            {dashboard.live.campaign_count == null ? " currently published" : " retained"}</dd>
           <dt>Tile checkpoint</dt><dd>{formatNumber(dashboard.live.processed_tiles)} tiles processed</dd></dl>
       </section>
       <section className="panel evidence-panel"><PanelHeading title="Historical campaign run"/>

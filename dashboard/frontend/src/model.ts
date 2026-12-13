@@ -55,6 +55,7 @@ export interface Campaign extends Evidence {
   selected_for_review?: boolean;
   review?: Verdict;
   investigation?: Investigation;
+  in_review_window?: boolean;
 }
 export interface Domain extends Evidence { domain: string }
 export interface CaseEvent { state: Workflow; outcome?: Outcome; note: string; at: string }
@@ -66,7 +67,9 @@ export interface Dashboard {
   domains: Domain[];
   analyst: Analyst;
   domain_feed: { published: boolean; truncated: boolean };
-  live: { status: string; data_through?: string; updated_at?: string; processed_tiles?: number; investigations_unavailable?: boolean };
+  live: { status: string; data_through?: string; updated_at?: string; processed_tiles?: number;
+    investigations_unavailable?: boolean; campaign_count?: number | null; retain_hours?: number | null;
+    review_window_count?: number };
   metrics: Record<string, string | number>;
   run_id?: string;
 }
@@ -221,6 +224,7 @@ export function assessment(alert: Alert) {
   if (verdict === "likely_coordinated") return {label: "Coordination suspected", tone: "danger", priority: 5};
   if (verdict === "needs_review") return {label: "Coordination unclear", tone: "warning", priority: 4};
   if (verdict === "weak_evidence") return {label: "Weak coordination signal", tone: "neutral", priority: 0};
+  if (alert.in_review_window === false) return {label: "Outside automated review window", tone: "neutral", priority: 1};
   return alert.source === "live" || alert.selected_for_review ?
     {label: "Awaiting automated review", tone: "warning", priority: 3} : {label: "Shared naming pattern", tone: "neutral", priority: 1};
 }

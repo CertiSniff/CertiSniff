@@ -82,11 +82,14 @@ def read_investigations(directory):
 
 
 def build_dashboard(historical, live, feed_error, verdicts, investigations=None, domain_evidence=None):
+    live = live or {}
     campaigns = {row["campaign_id"]: {**row, "source": "historical"} for row in historical["campaigns"]}
     evidence = (domain_evidence or {}).get("campaigns", {})
-    for row in (live or {}).get("campaigns", []):
+    review_window = live.get("campaigns", [])
+    review_ids = {row["campaign_id"] for row in review_window}
+    for row in [*review_window, *live.get("additional_campaigns", [])]:
         existing = campaigns.get(row["campaign_id"], {})
-        campaign = {**existing, **row, "source": "live"}
+        campaign = {**existing, **row, "source": "live", "in_review_window": row["campaign_id"] in review_ids}
         archived_sites = evidence.get(row["campaign_id"])
         if "matched_sites" not in campaign and archived_sites:
             campaign.update(matched_sites=sorted(set(archived_sites) | set(row.get("sample_sites", []))),
@@ -104,11 +107,11 @@ def build_dashboard(historical, live, feed_error, verdicts, investigations=None,
             if verdict.get("evidence") and verdict["evidence"][0].get("distinct_sites") != campaign["site_count"]:
                 campaign["review"]["previous_snapshot"] = True
 
-    updater = (live or {}).get("updated_at")
+    updater = live.get("updated_at")
     status = "unavailable" if feed_error else "waiting"
     if updater and not feed_error:
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(updater.replace("Z", "+00:00"))).total_seconds()
-        status = "stale" if age > max(300, (live or {}).get("poll_seconds", 60) * 3) else "connected"
+        status = "stale" if age > max(300, live.get("poll_seconds", 60) * 3) else "connected"
     current = sorted((row for row in campaigns.values() if row["source"] == "live"),
                      key=lambda row: (row["last_seen"], row["site_count"]), reverse=True)
     archived = sorted((row for row in campaigns.values() if row["source"] == "historical"),
@@ -116,11 +119,11 @@ def build_dashboard(historical, live, feed_error, verdicts, investigations=None,
     return {
         "run_id": historical["run_id"], "metrics": historical["metrics"],
         "campaigns": current + archived,
-        "domains": (live or {}).get("domains", []),
-        "domain_feed": {"published": "domains" in (live or {}),
-                        "truncated": (live or {}).get("domains_truncated", False)},
-        "live": {"status": status, "updated_at": updater, "data_through": (live or {}).get("data_through"),
-                 "processed_tiles": (live or {}).get("processed_tiles")},
+        "domains": live.get("domains", []),
+        "domain_feed": {"published": "domains" in live, "truncated": live.get("domains_truncated", False)},
+        "live": {"status": status, "updated_at": updater, "data_through": live.get("data_through"),
+                 "processed_tiles": live.get("processed_tiles"), "campaign_count": live.get("campaign_count"),
+                 "retain_hours": live.get("retain_hours"), "review_window_count": len(review_ids)},
     }
 
 

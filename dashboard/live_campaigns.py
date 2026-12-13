@@ -14,6 +14,7 @@ from feed import write_snapshot
 
 
 DOMAIN_LIMIT = 500
+REVIEW_WINDOW_SIZE = 100
 
 
 SCHEMA = """
@@ -102,7 +103,7 @@ def campaign_id(brand, pattern, hour):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def snapshot(db, min_sites, poll_seconds):
+def snapshot(db, min_sites, poll_seconds, retain_hours=48):
     cursor, processed, data_through = db.execute(
         "SELECT next_tile, processed_tiles, data_through FROM progress",
     ).fetchone()
@@ -110,7 +111,7 @@ def snapshot(db, min_sites, poll_seconds):
     bursts = db.execute("""
         SELECT hour_utc, brand, pattern, COUNT(*), COUNT(DISTINCT suffix), MIN(first_seen), MAX(first_seen)
         FROM observations GROUP BY hour_utc, brand, pattern HAVING COUNT(*) >= ?
-        ORDER BY hour_utc DESC, COUNT(*) DESC, brand, pattern LIMIT 100
+        ORDER BY hour_utc DESC, COUNT(*) DESC, brand, pattern
     """, (min_sites,))
     for hour, brand, pattern, count, suffixes, first, last in bursts:
         examples = db.execute("""
@@ -155,7 +156,10 @@ def snapshot(db, min_sites, poll_seconds):
     batches = [dict(zip(columns, row)) for row in batch_query]
     return {"updated_at": datetime.now(timezone.utc).isoformat(), "data_through": data_through,
             "next_tile": cursor, "processed_tiles": processed, "poll_seconds": poll_seconds,
-            "campaigns": campaigns, "domains": domains, "domains_truncated": len(individual) > DOMAIN_LIMIT,
+            "campaigns": campaigns[:REVIEW_WINDOW_SIZE],
+            "additional_campaigns": campaigns[REVIEW_WINDOW_SIZE:],
+            "campaign_count": len(campaigns), "retain_hours": retain_hours,
+            "domains": domains, "domains_truncated": len(individual) > DOMAIN_LIMIT,
             "pipeline_batches": batches}
 
 
@@ -292,7 +296,7 @@ def main():
                     from live_evidence import process_request
 
                     process_request(spark, db, args.investigation_requests)
-                feed = snapshot(db, args.min_sites, args.poll_seconds)
+                feed = snapshot(db, args.min_sites, args.poll_seconds, args.retain_hours)
                 if last_batch:
                     feed["last_batch"] = last_batch
                 write_snapshot(args.output, feed)

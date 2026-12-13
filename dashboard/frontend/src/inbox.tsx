@@ -40,8 +40,9 @@ export function Inbox({alerts, dashboard, brands, search, route}: {
   const [input, setInput] = useState(term);
   const [query, setQuery] = useState(term);
   const [kind, setKind] = useState(route.get("type") ?? "all");
-  const [state, setState] = useState<Workflow>(route.get("status") === "resolved" ? "resolved" :
-    route.get("status") === "investigating" ? "investigating" : "new");
+  const status = route.get("status");
+  const [state, setState] = useState<Workflow | "all">(
+    status === "all" || status === "resolved" || status === "investigating" ? status : "new");
   const [source, setSource] = useState(route.get("source") ?? (search || state !== "new" ? "all" : "live"));
   const [sort, setSort] = useState(route.get("sort") ?? (search ? "recent" : "priority"));
   const [page, setPage] = useState(Math.max(0, Number.parseInt(route.get("page") ?? "", 10) - 1 || 0));
@@ -67,7 +68,7 @@ export function Inbox({alerts, dashboard, brands, search, route}: {
     if (source !== "all" && source !== row.source && !(source === "historical" && row.source === "saved")) return false;
     if (kind !== "all" && kind !== row.kind) return false;
     if (coordinated && assessment(row).tone !== "danger") return false;
-    if (!search) return row.decision.state === state;
+    if (!search) return state === "all" || row.decision.state === state;
     if (row.kind === "domain" && row.suppressed) return false;
     if (!typed) return false;
     if (known.includes(brandKey(row.brand)) || aliasBrands.includes(brandKey(row.brand)) || brandKey(row.brand) === typed) return true;
@@ -78,7 +79,8 @@ export function Inbox({alerts, dashboard, brands, search, route}: {
     return exact(b) - exact(a) || (sort === "priority" ? assessment(b).priority - assessment(a).priority : 0)
       || (lastSeen(b) ?? "").localeCompare(lastSeen(a) ?? "") || a.key.localeCompare(b.key);
   });
-  const actualPage = Math.min(page, Math.max(0, Math.ceil(results.length / limit) - 1));
+  const pageCount = Math.max(1, Math.ceil(results.length / limit));
+  const actualPage = Math.min(page, pageCount - 1);
   const start = actualPage * limit;
   const view = search ? "search" : "inbox";
   const context = new URLSearchParams({view, type: kind, source, sort});
@@ -116,6 +118,7 @@ export function Inbox({alerts, dashboard, brands, search, route}: {
       <DetailLink href="/?view=watchlist">Browse monitored brands</DetailLink>
       {showBatch && <a className="detail-link batch-jump" href="#batch-findings">Jump to domain detector matches</a>}
     </section> : <div className="status-tabs queue-states" aria-label="Alert status">
+      <button type="button" aria-pressed={state === "all"} onClick={() => {setState("all"); setPage(0);}}>All statuses</button>
       {(Object.entries(states) as [Workflow, string][]).map(([key, label]) =>
         <button key={key} type="button" aria-pressed={state === key} onClick={() => {setState(key); setSource(key === "new" ? "live" : "all"); setPage(0);}}>
           {label}<span>{formatNumber(alerts.filter((row) => row.decision.state === key && (key !== "new" || row.source === "live")).length)}</span>
@@ -123,9 +126,14 @@ export function Inbox({alerts, dashboard, brands, search, route}: {
     </div>}
     <div className={showBatch ? "combined-results" : undefined}>
     {(!search || query) && <section className="panel inbox-panel review-results">
-      <PanelHeading title={search ? "Campaigns and published observations" : state === "new" ? "New alerts" : states[state]}>
+      <PanelHeading title={search ? "Campaigns and published observations" : state === "all" ?
+        (kind === "campaign" ? "All campaigns" : "All alerts") : state === "new" ? "New alerts" : states[state]}>
         <span role="status" className="subtle-label">{formatNumber(results.length)} {results.length === 1 ? "result" : "results"}</span>
       </PanelHeading>
+      {!search && kind === "campaign" && source === "live" && dashboard.live.campaign_count != null &&
+        <p className="panel-description">{formatNumber(dashboard.live.campaign_count)} live campaigns retained
+          {dashboard.live.retain_hours ? ` over up to ${dashboard.live.retain_hours} hours` : ""}.
+          The automated review window covers {formatNumber(dashboard.live.review_window_count ?? 0)} recent campaigns.</p>}
       <div className="filters">
         <label>Alert type<select value={kind} onChange={(event) => {setKind(event.target.value); setPage(0);}}>
           <option value="all">All types</option><option value="campaign">Campaigns</option><option value="domain">Individual domains</option>
@@ -151,9 +159,12 @@ export function Inbox({alerts, dashboard, brands, search, route}: {
           <p>{search ? "No published evidence matches this search and filters." : "No alerts match these filters."}</p>
         </div>}
       {results.length > limit && <div className="pagination">
-        <span>{start + 1} to {Math.min(start + limit, results.length)} of {formatNumber(results.length)}</span>
-        <div><button className="button" disabled={!actualPage} onClick={() => setPage(actualPage - 1)}>Previous</button>
-          <button className="button" disabled={start + limit >= results.length} onClick={() => setPage(actualPage + 1)}>Next</button></div>
+        <span>{formatNumber(start + 1)}–{formatNumber(Math.min(start + limit, results.length))} of {formatNumber(results.length)}
+          {" · Page "}{actualPage + 1} of {pageCount}</span>
+        <div><button className="button" disabled={!actualPage} onClick={() => setPage(0)}>First</button>
+          <button className="button" disabled={!actualPage} onClick={() => setPage(actualPage - 1)}>Previous</button>
+          <button className="button" disabled={actualPage + 1 >= pageCount} onClick={() => setPage(actualPage + 1)}>Next</button>
+          <button className="button" disabled={actualPage + 1 >= pageCount} onClick={() => setPage(pageCount - 1)}>Last</button></div>
       </div>}
     </section>}
     {showBatch && <BatchResults key={batchParams.toString()} path={"/api/domain-findings?" + batchParams}
