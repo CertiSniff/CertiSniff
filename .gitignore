@@ -12,3 +12,5 @@ venv/
 *.json.key
 service-account*.json
 .env
+/docs/edit-distance-talk.md
+/~$edit-distance-section.pptx
